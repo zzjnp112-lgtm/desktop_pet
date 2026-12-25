@@ -89,6 +89,25 @@ class Trajectories(unittest.TestCase):
             self.assertGreater(QPoint.dotProduct(shift, QPoint(dx, dy)), 0)
             self.assertAlmostEqual(shift.x() * dy, shift.y() * dx, delta=125)
 
+    def test_upward_throw_leaves_ceiling_immediately_after_impact(self):
+        for speed in (1800, 2150, 2350, 3500):
+            f = Flight(QPoint(1200, 227), QPointF(0, -speed), 192, [self.screen])
+            ys = [f.position(ms).y() for ms in range(0, f.duration_ms, 16)]
+            peak = ys.index(min(ys))
+            self.assertGreaterEqual(ys[peak], self.screen.top())
+            self.assertLess(ys[peak] - self.screen.top(), 32)
+            self.assertGreater(ys[peak + 3], ys[peak] + 2)
+
+    def test_contact_is_visible_before_rebound_at_any_frame_offset(self):
+        for speed in (740, 1250, 2630, 3900):
+            f = Flight(self.start, QPointF(speed, 0), 192, [self.screen])
+            for offset in range(16):
+                heights = [self.start.y() - f.position(ms).y()
+                           for ms in range(offset, f.duration_ms, 16)]
+                peak = heights.index(max(heights))
+                contact = heights.index(0, peak)
+                self.assertGreater(max(heights[contact:]), 1)
+
     def test_shared_edge_can_be_crossed_and_final_pose_is_on_one_monitor(self):
         first, second = QRect(0, 27, 2560, 1413), QRect(2560, 0, 3200, 2000)
         for dx in (140, 170, 200, 320):

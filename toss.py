@@ -139,17 +139,12 @@ class Flight:
             if self._fits(shifted):
                 self._path[i] = shifted
 
-    def _lift(self, ground: QPoint, u: float) -> int:
-        """Limit height to the clear vertical space above the ground path."""
-        if u < 0.76:
-            phase, height = u / 0.76, self._height
-        else:
-            phase, height = (u - 0.76) / 0.24, self._height * 0.10
-        lift = round(4 * height * phase * (1 - phase))
+    def _lift(self, ground: QPoint, lift: int) -> int:
+        """Leave half the remaining headroom so an upward throw rebounds immediately."""
         footprint = QRect(ground, self._size)
 
         def clear(height):
-            column = footprint.adjusted(0, -height, 0, 0)
+            column = footprint.adjusted(0, -2 * height, 0, 0)
             return (QRegion(column) - self._desktop).isEmpty()
 
         if clear(lift):
@@ -165,7 +160,21 @@ class Flight:
 
     def _add_arc(self):
         steps = len(self._path) - 1
-        heights = [self._lift(point, i / steps) for i, point in enumerate(self._path)]
+        # Give the landing 32 ms of ground contact before the small rebound.
+        contact = round(steps * 0.76)
+        heights = []
+        for i, point in enumerate(self._path):
+            if i < contact - 2:
+                phase, height = i / (contact - 2), self._height
+            elif i > contact + 2:
+                phase = (i - contact - 2) / (steps - contact - 2)
+                height = self._height * 0.10
+            else:
+                heights.append(0)
+                continue
+            # Scale the whole parabola in tight spaces so its peak stays rounded.
+            peak = self._lift(point, round(height))
+            heights.append(round(4 * peak * phase * (1 - phase)))
         # Approach a change in ceiling height from both sides. A sudden jump
         # at a step between staggered monitors would otherwise be visible.
         for i in range(steps):
