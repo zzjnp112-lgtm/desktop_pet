@@ -91,6 +91,7 @@ class Flight:
         launch = min(speed, 2400) + 1500 * excess / (1500 + excess)
         self.duration_ms = round(300 + launch / 5)
         distance = velocity * (launch / speed * self.duration_ms / 2000)
+        self._floor_hits = set()
         self._path = self._travel(start, distance)
         self.landing, self.area = place(self._path[-1], side, areas)
         self._finish_crossing()
@@ -102,6 +103,17 @@ class Flight:
     def _fits(self, point: QPoint) -> bool:
         # A window can straddle touching displays, but never an unoccupied gap.
         return (QRegion(QRect(point, self._size)) - self._desktop).isEmpty()
+
+    def _edge(self, start: QPointF, blocked: QPointF) -> QPoint:
+        """Locate the last visible pixel of a blocked horizontal or vertical step."""
+        inside, outside = start.toPoint(), blocked.toPoint()
+        while (outside - inside).manhattanLength() > 1:
+            mid = inside + (outside - inside) * 0.5
+            if self._fits(mid):
+                inside = mid
+            else:
+                outside = mid
+        return inside
 
     def _travel(self, start: QPoint, distance: QPointF):
         steps = ceil(self.duration_ms / STEP_MS)
@@ -115,13 +127,19 @@ class Flight:
                 pos = next_pos
             else:
                 # Reflect only the blocked component, preserving motion along the wall.
-                if self._fits(QPointF(next_pos.x(), pos.y()).toPoint()):
+                horizontal = QPointF(next_pos.x(), pos.y())
+                if self._fits(horizontal.toPoint()):
                     pos.setX(next_pos.x())
                 else:
+                    pos.setX(self._edge(pos, horizontal).x())
                     distance.setX(-distance.x() * 0.28)
-                if self._fits(QPointF(pos.x(), next_pos.y()).toPoint()):
+                vertical = QPointF(pos.x(), next_pos.y())
+                if self._fits(vertical.toPoint()):
                     pos.setY(next_pos.y())
                 else:
+                    pos.setY(self._edge(pos, vertical).y())
+                    if distance.y() > 0:
+                        self._floor_hits.add(i + 1)
                     distance.setY(-distance.y() * 0.28)
             path.append(pos.toPoint())
         return path
@@ -164,6 +182,9 @@ class Flight:
         contact = round(steps * 0.76)
         heights = []
         for i, point in enumerate(self._path):
+            if i in self._floor_hits:
+                heights.append(0)
+                continue
             if i < contact - 2:
                 phase, height = i / (contact - 2), self._height
             elif i > contact + 2:

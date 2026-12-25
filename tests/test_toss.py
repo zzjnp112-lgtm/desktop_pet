@@ -98,6 +98,14 @@ class Trajectories(unittest.TestCase):
             self.assertLess(ys[peak] - self.screen.top(), 32)
             self.assertGreater(ys[peak + 3], ys[peak] + 2)
 
+    def test_downward_throw_contacts_bottom_edge_before_reversing(self):
+        screen = QRect(0, 0, 2400, 900)
+        for vx, vy in ((0, 2300), (1800, 1800), (3150, 1000)):
+            f = Flight(QPoint(500, 508), QPointF(vx, vy), 192, [screen])
+            ys = [f.position(ms).y() for ms in range(f.duration_ms)]
+            self.assertAlmostEqual(max(ys), screen.height() - 192, delta=2)
+            self.assertLess(f.landing.y(), max(ys))
+
     def test_contact_is_visible_before_rebound_at_any_frame_offset(self):
         for speed in (740, 1250, 2630, 3900):
             f = Flight(self.start, QPointF(speed, 0), 192, [self.screen])
