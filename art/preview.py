@@ -18,7 +18,7 @@ def pixel_frame(name, index):
     return atlas.crop((x, y, x + 64, y + 64))
 
 
-def scene(tick, action, index, x, height=0):
+def scene(tick, action, index, x, height=0, mirror=False):
     image = Image.new('RGB', (W, H), '#a3dfed')
     d = ImageDraw.Draw(image)
     for y, color in [(20, '#afe8ee'), (36, '#c5efee'), (50, '#dcf6eb'),
@@ -60,6 +60,8 @@ def scene(tick, action, index, x, height=0):
     half=19-height//2
     d.ellipse((x-half,78,x+half,81),'#4a997b')
     sprite=pixel_frame(action,index)
+    if mirror:
+        sprite = sprite.transpose(Image.FLIP_LEFT_RIGHT)
     image.paste(sprite, (x-32,20-height), sprite)
     return image
 
@@ -86,14 +88,19 @@ def render():
     for i in range(4):
         add('sleep',i,76)
     add('idle',2,76,ms=120)
-    # A shared exact palette avoids dithering the pixel edges in older Pillow.
+    save_gif(ROOT/'preview/小铆.gif', frames, times, cover_index=31)
+
+
+def save_gif(path, frames, times, cover_index=None):
+    """Use one exact palette so resizing never dithers the pixel edges."""
     colors = sorted({c for im in frames for c in set(im.getdata())})
     assert len(colors) <= 256
     palette = Image.new('P', (1, 1))
     palette.putpalette([v for col in colors for v in col] + [0] * (768 - len(colors) * 3))
     frames=[im.quantize(palette=palette, dither=Image.NONE).resize((W*4,H*4),Image.NEAREST)
             for im in frames]
-    still = frames[31].convert('RGB')
+    if cover_index is not None:
+        frames[cover_index].convert('RGB').save(path.with_suffix('.png'), optimize=True)
     # Store identical neighbours as one frame with a longer hold.
     unique_frames = []
     unique_times = []
@@ -104,10 +111,9 @@ def render():
             unique_frames.append(image)
             unique_times.append(delay)
     frames, times = unique_frames, unique_times
-    frames[0].save(ROOT/'preview/小铆.gif', save_all=True, append_images=frames[1:],
+    frames[0].save(path, save_all=True, append_images=frames[1:],
                    duration=times, loop=0, optimize=True, disposal=1)
-    still.save(ROOT/'preview/小铆.png', optimize=True)
-    with Image.open(ROOT/'preview/小铆.gif') as saved:
+    with Image.open(path) as saved:
         assert saved.n_frames == len(frames)
         for i, original in enumerate(frames):
             saved.seek(i)
