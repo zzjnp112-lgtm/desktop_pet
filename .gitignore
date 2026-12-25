@@ -1,0 +1,31 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+.env
+.env.*
+*.egg-info/
+
+# Private desktop settings and QA evidence
+*.ini
+*.sock
+*.sock.lock
+*.log
+/qa/
+/evidence/
+/desktop-pet-qa/
+QA报告*.md
+复测报告*.md
+
+# Packaging output and editor files
+/build/
+/dist/
+*.zip
+.idea/
+.vscode/
+*~
+.DS_Store

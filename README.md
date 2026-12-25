@@ -2,17 +2,28 @@
 
 ![小铆挥手、走路与休眠](preview/小铆.gif)
 
-这是一个离线运行的 Linux 桌宠原型。启动后，小铆会在主屏右下角挥手，随后在身边一小段范围里散步。桌面上的角色背景透明，预览中的草地只出现在 GIF 里。
+这是一个离线运行的 Linux 桌宠原型。首次启动时，小铆会在主屏右下角挥手，随后在附近散步。之后启动会回到上次放下的位置。桌面上的角色背景透明，预览中的草地只出现在 GIF 里。
 
 ## 运行
 
-本机已具备 Python 3.8.10 和 PySide6 6.2.4。在终端执行以下命令。
+运行需要 Python 3 和 PySide6。建议在 Ubuntu 的 X11 桌面使用。获取源码后，在项目目录执行启动脚本。
 
 ```sh
-~/desktop-pet/start.sh
+git clone https://github.com/zzjnp112-lgtm/desktop_pet.git
+cd desktop_pet
+sh start.sh
 ```
 
-从压缩包运行时，在解压出的 desktop-pet 文件夹中执行 `sh start.sh`。运行只依赖 Python 3 和 PySide6，建议在 Ubuntu 的 X11 桌面使用。若处于 Wayland 会话且提供 XWayland，启动脚本会优先选择 xcb。这一环境尚未实测。
+如果使用压缩包，进入解压后的 `desktop-pet` 目录，运行 `sh start.sh` 即可。缺少 PySide6 时，先在项目目录创建并激活虚拟环境，安装依赖后再启动。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install PySide6
+sh start.sh
+```
+
+## 操作
 
 | 操作 | 效果 |
 |---|---|
@@ -22,7 +33,7 @@
 | 右键 | 走两步、打盹、开关自由散步、调整大小、切换穿透、隐藏、回主屏或退出 |
 | 再次启动 | 找回原来那一只，解除穿透并打招呼 |
 
-退出也可以运行 `~/desktop-pet/start.sh --quit`。如果没有托盘图标，仍可用上面的命令找回或关闭小铆。终端直接启动时，建议保留该终端。
+没有托盘图标时，在项目目录另开一个使用相同 Python 环境的终端，运行 `sh start.sh` 找回小铆，或运行 `sh start.sh --quit` 退出。保留原启动终端，按 Ctrl+C 或发送 SIGTERM 也能保存设置并退出，隐藏时同样有效。
 
 程序只在用户配置目录下的 `xiaomao-pet/desktop.ini` 保存落点、缩放和散步选项。它不设置自启动，不连接模型或互联网。重复启动通过当前用户的本地套接字通知已运行的实例。
 
@@ -34,4 +45,6 @@
 - 重新生成演示图可用 `python3 art/preview.py`，需要 Pillow 和系统的 Noto Sans CJK 字体。
 - 在项目目录执行 `python3 -B -m unittest discover -s tests -v` 运行离线测试。
 
-已在隔离的 X11 显示器验证手势和窗口行为，并按本机两块显示器的尺寸验证位置计算。真实双屏热插拔、GNOME 托盘菜单与长时间资源占用还需实机验收。
+在隔离的 X11 环境中使用 Python 3.8.10 和 PySide6 6.2.4 验证了手势和窗口行为。真实双屏热插拔、GNOME 托盘菜单与长时间资源占用还需实机验收。Wayland 会话如有 XWayland，启动脚本默认选择 xcb，这一环境尚未实测。
+
+各版本的功能、修复和打包方式见[版本记录](CHANGELOG.md)。
