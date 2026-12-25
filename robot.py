@@ -1,0 +1,343 @@
+"""The desktop robot, its pixel masks, gestures, and low-frequency animation clock."""
+
+import json
+import random
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QIcon, QPainter, QPixmap, QRegion
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+
+from placement import corner, fit, place, work_areas
+
+ASSETS = Path(__file__).resolve().parent / 'assets'
+SCALES = (2, 3, 4, 5)
+
+
+class Atlas:
+    """Keep the paint image and clickable region derived from the same frame."""
+
+    def __init__(self):
+        spec = json.loads((ASSETS / 'clips.json').read_text(encoding='utf-8'))
+        self.size, self.floor = spec['size'], spec['floor']
+        self.clips = spec['clips']
+        self.sheet = QPixmap(str(ASSETS / 'robot.png'))
+        if self.sheet.isNull():
+            raise RuntimeError('无法打开 assets/robot.png，请保留完整的桌宠文件夹。')
+        self.cache = {}
+
+    def sprite(self, name, index, scale, left):
+        key = (name, index, scale, left)
+        if key not in self.cache:
+            size = self.size
+            pixmap = self.sheet.copy(index * size, self.clips[name]['row'] * size, size, size)
+            if left:
+                pixmap = QPixmap.fromImage(pixmap.toImage().mirrored(True, False))
+            image = pixmap.scaled(size * scale, size * scale, Qt.IgnoreAspectRatio,
+                                  Qt.FastTransformation)
+            self.cache[key] = image, QRegion(image.mask())
+        return self.cache[key]
+
+
+class Robot(QWidget):
+    """A frameless, non-focusable pet. Gestures override autonomous actions."""
+
+    def __init__(self, prefs: QSettings):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint |
+                         Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
+        self.setWindowTitle('小铆 · 像素桌宠')
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.OpenHandCursor)
+        self.prefs = prefs
+        self.atlas = Atlas()
+        self.scale = prefs.value('scale', 3, type=int)
+        if self.scale not in SCALES:
+            self.scale = 3
+        self.auto_walk = prefs.value('walk', True, type=bool)
+        self.through = False
+        self.areas = work_areas()
+        self.setFixedSize(self.side, self.side)
+        saved = prefs.value('anchor')
+        if not isinstance(saved, QPoint):
+            saved = corner(self.areas[0], self.side)
+        self.anchor, self.area = place(saved, self.side, self.areas)
+        self.move(self.anchor)
+        self.clip = 'idle'
+        self.index = 0
+        self.left = False
+        self.remaining = 0
+        self.forced_nap = False
+        self.press = None
+        self.clock = QTimer(self)
+        self.clock.setSingleShot(True)
+        self.clock.timeout.connect(self.advance)
+        self.layout_timer = QTimer(self)
+        self.layout_timer.setSingleShot(True)
+        self.layout_timer.timeout.connect(self.relocate)
+        app = QApplication.instance()
+        for screen in app.screens():
+            self.watch_screen(screen)
+        app.screenAdded.connect(self.watch_screen)
+        app.screenRemoved.connect(self.layout_changed)
+        app.primaryScreenChanged.connect(self.layout_changed)
+        self.create_controls()
+        self.play('wave')
+
+    @property
+    def side(self):
+        return self.atlas.size * self.scale
+
+    def watch_screen(self, screen):
+        screen.availableGeometryChanged.connect(self.layout_changed)
+        screen.geometryChanged.connect(self.layout_changed)
+        self.layout_changed()
+
+    def layout_changed(self, *_):
+        self.layout_timer.start(180)
+
+    def relocate(self):
+        areas = work_areas()
+        if areas:
+            self.areas = areas
+            self.anchor, self.area = place(self.anchor, self.side, areas)
+            if self.press is None:
+                self.move(fit(self.pos(), self.area, self.side))
+                if self.clip == 'walk':
+                    self.play('idle')
+
+    def save(self):
+        self.prefs.setValue('anchor', self.anchor)
+        self.prefs.setValue('scale', self.scale)
+        self.prefs.setValue('walk', self.auto_walk)
+        self.prefs.sync()
+
+    def play(self, name, loops=1):
+        self.clip, self.index, self.remaining = name, 0, loops
+        if name == 'idle':
+            self.remaining = random.randint(3, 5)
+        self.render_frame()
+
+    def render_frame(self):
+        self.image, region = self.atlas.sprite(self.clip, self.index, self.scale, self.left)
+        self.setMask(region)
+        self.update()
+        if self.isVisible() and not self.menu.isVisible() and (self.press is None or self.clip == 'lift'):
+            self.clock.start(self.atlas.clips[self.clip]['ms'][self.index])
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.image)
+        painter.end()
+
+    def advance(self):
+        if self.clip == 'walk':
+            next_pos = self.pos() + QPoint(-self.scale if self.left else self.scale, 0)
+            if fit(next_pos, self.area, self.side) != next_pos:
+                self.play('idle')
+                return
+            self.move(next_pos)
+        self.index += 1
+        if self.index == len(self.atlas.clips[self.clip]['ms']):
+            self.index = 0
+            self.remaining -= 1
+            if self.remaining <= 0 and self.clip != 'lift' and not self.forced_nap:
+                if self.clip != 'idle':
+                    self.play('idle')
+                elif not self.auto_walk or random.random() < 0.25:
+                    self.play('sleep', random.randint(3, 6))
+                else:
+                    self.stroll()
+                return
+        self.render_frame()
+
+    def stroll(self):
+        """Walk locally around the last drop point without drifting across screens."""
+        self.forced_nap = False
+        step = self.scale * len(self.atlas.clips['walk']['ms'])
+        extent = step * 5
+        low = max(self.area.x(), self.anchor.x() - extent)
+        high = min(self.area.x() + self.area.width() - self.side, self.anchor.x() + extent)
+        choices = [(True, (self.x() - low) // step), (False, (high - self.x()) // step)]
+        possible = [(left, count) for left, count in choices if count > 0]
+        if not possible:
+            self.play('idle')
+            return
+        self.left, count = random.choice(possible)
+        self.play('walk', min(count, random.randint(3, 5)))
+
+    def greet(self):
+        self.forced_nap = False
+        self.play('wave')
+
+    def toggle_nap(self):
+        if self.clip == 'sleep':
+            self.greet()
+        else:
+            self.forced_nap = True
+            self.play('sleep')
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton and self.press is None:
+            self.menu.popup(event.globalPosition().toPoint())
+        elif event.button() == Qt.LeftButton:
+            self.clock.stop()
+            self.press = event.globalPosition().toPoint()
+            self.grip = self.press - self.pos()
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self.press is None:
+            return
+        pointer = event.globalPosition().toPoint()
+        if self.clip != 'lift':
+            if (pointer - self.press).manhattanLength() < QApplication.startDragDistance():
+                return
+            self.forced_nap = False
+            self.play('lift')
+        self.move(pointer - self.grip)
+
+    def mouseReleaseEvent(self, event):
+        if self.press is None or event.button() != Qt.LeftButton:
+            return
+        self.press = None
+        self.setCursor(Qt.OpenHandCursor)
+        if self.clip == 'lift':
+            pointer = event.globalPosition().toPoint()
+            self.anchor, self.area = place(pointer - self.grip, self.side, self.areas, pointer)
+            self.move(self.anchor)
+            self.save()
+            self.play('land')
+        else:
+            self.greet()
+
+    def change_size(self, scale):
+        # Keep the foot line and the horizontal centre still when resizing.
+        offset = QPoint(self.atlas.size // 2, self.atlas.floor) * (self.scale - scale)
+        proposed = self.pos() + offset
+        self.scale = scale
+        self.atlas.cache.clear()
+        self.setFixedSize(self.side, self.side)
+        self.anchor, self.area = place(proposed, self.side, self.areas)
+        self.move(self.anchor)
+        self.save()
+        if self.clip == 'walk':
+            self.play('idle')
+        else:
+            self.render_frame()
+
+    def set_walking(self, enabled):
+        self.auto_walk = enabled
+        self.anchor = self.pos()
+        self.save()
+        if self.clip == 'walk' or (enabled and not self.forced_nap):
+            self.play('idle')
+
+    def set_through(self, enabled):
+        """Update the native input flag without withdrawing a visible X11 window."""
+        if self.through != enabled:
+            self.through = enabled
+            self.pass_action.setChecked(enabled)
+            if self.windowHandle() is not None:
+                self.windowHandle().setFlag(Qt.WindowTransparentForInput, enabled)
+
+    def summon(self):
+        """Restore both visibility and input, including when no tray is available."""
+        self.press = None
+        self.setCursor(Qt.OpenHandCursor)
+        self.set_through(False)
+        self.show()
+        self.greet()
+        self.raise_()
+
+    def come_home(self):
+        self.anchor = corner(self.areas[0], self.side)
+        self.area = self.areas[0]
+        self.move(self.anchor)
+        self.left = False
+        self.save()
+        self.summon()
+
+    def toggle_visible(self):
+        if self.isVisible():
+            self.set_through(False)
+            self.hide()
+            # Bare X11 lacks the window-manager acknowledgement Qt waits for on remap.
+            if QApplication.platformName() == 'xcb':
+                self.destroy()
+        else:
+            self.summon()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.render_frame()
+
+    def hideEvent(self, event):
+        self.clock.stop()
+        self.press = None
+        self.setCursor(Qt.OpenHandCursor)
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.save()
+        QApplication.quit()
+        event.accept()
+
+    def create_controls(self):
+        self.menu = QMenu()
+        self.menu.setTitle('小铆')
+        self.menu.setStyleSheet("""
+            QMenu { background:#fffaf0; border:2px solid #27354b; padding:5px;
+                    color:#182d42; font-size:14px; }
+            QMenu::item { padding:7px 24px; }
+            QMenu::item:selected { background:#b7f1e1; color:#112a36; }
+            QMenu::separator { height:1px; background:#cbd8d7; margin:4px 8px; }
+        """)
+        self.menu.aboutToShow.connect(self.prepare_menu)
+        self.menu.aboutToHide.connect(self.resume_after_menu)
+        self.menu.addAction('打个招呼', self.summon)
+        self.walk_action = self.menu.addAction('走两步', self.stroll)
+        self.sleep_action = self.menu.addAction('打个盹', self.toggle_nap)
+        self.menu.addSeparator()
+        walk = self.menu.addAction('自由散步')
+        walk.setCheckable(True)
+        walk.setChecked(self.auto_walk)
+        walk.triggered.connect(self.set_walking)
+        self.pass_action = self.menu.addAction('鼠标穿透')
+        self.pass_action.setCheckable(True)
+        self.pass_action.triggered.connect(self.set_through)
+        sizes = self.menu.addMenu('调整大小')
+        group = QActionGroup(sizes)
+        for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):
+            action = sizes.addAction(f'{label}　{scale}×')
+            group.addAction(action)
+            action.setCheckable(True)
+            action.setChecked(self.scale == scale)
+            action.triggered.connect(lambda checked=False, s=scale: self.change_size(s))
+        self.menu.addAction('回到主屏', self.come_home)
+        self.visibility_action = self.menu.addAction('隐藏小铆', self.toggle_visible)
+        self.menu.addSeparator()
+        self.menu.addAction('退出小铆', QApplication.quit)
+        self.tray = QSystemTrayIcon(QIcon(str(ASSETS / 'icon.png')), self)
+        self.tray.setToolTip('小铆 · 像素桌宠')
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self.on_tray)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+
+    def on_tray(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.summon()
+
+    def prepare_menu(self):
+        self.clock.stop()
+        self.sleep_action.setText('叫醒小铆' if self.clip == 'sleep' else '打个盹')
+        self.visibility_action.setText('隐藏小铆' if self.isVisible() else '显示小铆')
+        self.walk_action.setEnabled(self.isVisible())
+        self.sleep_action.setEnabled(self.isVisible())
+        self.pass_action.setEnabled(self.isVisible())
+
+    def resume_after_menu(self):
+        if self.isVisible() and self.press is None:
+            self.render_frame()
