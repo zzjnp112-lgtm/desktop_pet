@@ -4,8 +4,10 @@ import argparse
 import signal
 import sys
 from pathlib import Path
+from socket import socketpair
+from time import monotonic, sleep
 
-from PySide6.QtCore import QLockFile, QSettings, QStandardPaths
+from PySide6.QtCore import QLockFile, QSettings, QSocketNotifier, QStandardPaths
 from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
@@ -13,16 +15,52 @@ from PySide6.QtWidgets import QApplication
 from robot import ASSETS, Robot
 
 
-def notify(name, command):
-    socket = QLocalSocket()
-    socket.connectToServer(name)
-    if not socket.waitForConnected(1500):
-        raise RuntimeError('小铆正在启动或关闭，请稍后再试。')
-    socket.write(command)
-    socket.flush()
-    if not socket.waitForReadyRead(2500) or bytes(socket.readAll()) != b'ok':
-        raise RuntimeError('小铆没有确认操作，请稍后再试。')
-    socket.disconnectFromServer()
+def run_event_loop(app):
+    """Deliver termination signals to Qt even when hiding has stopped animation."""
+    stop_signals = (signal.SIGINT, signal.SIGTERM)
+    reader, writer = socketpair()
+    with reader, writer:
+        writer.setblocking(False)
+        notifier = QSocketNotifier(reader.fileno(), QSocketNotifier.Read)
+
+        def receive():
+            if any(number in stop_signals for number in reader.recv(4096)):
+                app.quit()
+
+        notifier.activated.connect(receive)
+        previous_fd = signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+        previous_handlers = {}
+        try:
+            # Python writes each caught signal number to the wakeup socket.
+            for number in stop_signals:
+                previous_handlers[number] = signal.signal(number, lambda *_: None)
+            return app.exec()
+        finally:
+            notifier.setEnabled(False)
+            for number, handler in previous_handlers.items():
+                signal.signal(number, handler)
+            signal.set_wakeup_fd(previous_fd)
+
+
+def acquire_or_notify(lock, name, command):
+    """Wait for a simultaneous launch to bind its socket. Send the command once."""
+    deadline = monotonic() + 1.5
+    while not lock.tryLock(0):
+        if lock.error() != QLockFile.LockFailedError:
+            raise RuntimeError('无法创建小铆的运行锁，请检查运行目录的写入权限。')
+        socket = QLocalSocket()
+        socket.connectToServer(name)
+        if socket.waitForConnected(100):
+            socket.write(command)
+            socket.flush()
+            if not socket.waitForReadyRead(2500) or bytes(socket.readAll()) != b'ok':
+                raise RuntimeError('小铆没有确认操作，请稍后再试。')
+            socket.disconnectFromServer()
+            return False
+        if monotonic() >= deadline:
+            raise RuntimeError('小铆正在启动或关闭，请稍后再试。')
+        sleep(0.025)
+    return True
 
 
 def main():
@@ -39,8 +77,7 @@ def main():
     name = str(runtime / 'xiaomao-pet.sock')
     lock = QLockFile(name + '.lock')
     lock.setStaleLockTime(0)
-    if not lock.tryLock(0):
-        notify(name, b'Q' if args.quit else b'S')
+    if not acquire_or_notify(lock, name, b'Q' if args.quit else b'S'):
         return 0
     if args.quit:
         return 0
@@ -76,15 +113,16 @@ def main():
     server.newConnection.connect(accept)
     app.aboutToQuit.connect(pet.save)
     app.aboutToQuit.connect(pet.tray.hide)
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
-    signal.signal(signal.SIGTERM, lambda *_: app.quit())
     pet.show()
     try:
-        return app.exec()
+        return run_event_loop(app)
     finally:
         server.close()
         lock.unlock()
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except RuntimeError as error:
+        sys.exit(str(error))
