@@ -179,7 +179,7 @@ def arm(im, x, y, side, pose):
     im.alpha_composite(tile, (x - (16 if side == -1 else 0), y - 16))
 
 
-def effects(im, sparkle, dust, snore):
+def effects(im, sparkle, dust, snore, wind):
     e = Layer(im)
     if sparkle:
         x, y = sparkle
@@ -196,11 +196,15 @@ def effects(im, sparkle, dust, snore):
         x, y = snore
         e.stamp(x, y, ['######','#gggg#','###g##','##g###','#gggg#','######'],
                 {'#': INK, 'g': MINT})
+    if wind is not None:
+        for x, y, width in ((6 - wind, 16, 6), (4 - wind, 30, 4), (5 - wind, 53, 9)):
+            e.box(x, y, width, 2, DARK)
+            e.box(x + 1, y, width - 1, 1, GLEAM)
 
 
 def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True,
           feet=((0, 0), (0, 0)), hands=((0, 0), (0, 0)), arms=('down', 'down'),
-          sparkle=None, dust=0, snore=None):
+          sparkle=None, dust=0, snore=None, wind=None):
     im = Image.new('RGBA', (SIZE, SIZE))
     for x, (step, lift) in zip((17, 33), feet):
         foot(im, x + step, 51 + lift, lift < 0)
@@ -208,7 +212,7 @@ def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True,
     helmet(im, gaze, bob + nod, gaze, face, lit, bend)
     for x, side, pose, (sx, sy) in zip((22, 42), (-1, 1), arms, hands):
         arm(im, x + sx, 42 + bob + sy, side, pose)
-    effects(im, sparkle, dust, snore)
+    effects(im, sparkle, dust, snore, wind)
     return im
 
 
@@ -259,6 +263,17 @@ def poses():
         (590, dict(face='sleep', bob=2, nod=1, lit=False, snore=(48, 9))),
         (620, dict(face='sleep', bob=2, nod=1, lit=False, snore=(51, 6))),
         (620, dict(face='sleep', bob=2, nod=2, bend=1, lit=False, snore=(54, 3))),
+    ]
+    airborne = dict(face='o', gaze=2, arms=('wide', 'out'))
+    yield 'fly', [
+        (85, dict(**airborne, feet=((-4, -3), (1, 1)), bend=-5, wind=0,
+                  hands=((-4, 0), (4, -2)))),
+        (85, dict(**airborne, bob=-1, feet=((-5, -4), (0, -1)), bend=-6, wind=2,
+                  hands=((-4, -2), (4, -3)))),
+        (85, dict(**airborne, feet=((-3, -1), (-3, -4)), bend=-4, wind=3,
+                  hands=((-3, -1), (4, 0)))),
+        (85, dict(**airborne, bob=1, feet=((-3, 0), (-2, -2)), bend=-3, wind=1,
+                  hands=((-4, 1), (4, -1)))),
     ]
 
 

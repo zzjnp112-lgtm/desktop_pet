@@ -1,0 +1,185 @@
+"""Measure a mouse flick and plan a short, bounded flight in desktop coordinates."""
+
+from collections import deque
+from math import ceil, hypot
+from typing import Optional, Sequence
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize
+from PySide6.QtGui import QRegion
+
+from placement import place
+
+SAMPLE_MS = 100
+RECENT_MS = 45
+STEP_MS = 8
+
+
+class Flick:
+    """Estimate release velocity from the last 100 ms, independent of mouse polling rate."""
+
+    def __init__(self, time_ms: int, point: QPoint):
+        self.samples = deque([(time_ms, QPointF(point))])
+
+    def record(self, time_ms: int, point: QPoint):
+        previous_time, previous = self.samples[-1]
+        if time_ms < previous_time:
+            self.samples.clear()
+        elif previous == QPointF(point):
+            return
+        elif time_ms == previous_time:
+            self.samples.pop()
+        self.samples.append((time_ms, QPointF(point)))
+        # Keep one sample before the window for interpolation.
+        while len(self.samples) > 2 and self.samples[1][0] <= time_ms - SAMPLE_MS:
+            self.samples.popleft()
+
+    def _at(self, when: int) -> QPointF:
+        t0, p0 = self.samples[0]
+        for t1, p1 in self.samples:
+            if t1 >= when:
+                if t1 == t0:
+                    return p0
+                return p0 + (p1 - p0) * ((when - t0) / (t1 - t0))
+            t0, p0 = t1, p1
+        return p0
+
+    def release(self, time_ms: int, point: QPoint) -> Optional[QPointF]:
+        """Return logical pixels per second, or None for a deliberate drop."""
+        self.record(time_ms, point)
+        _, end = self.samples[-1]
+        duration = min(SAMPLE_MS, time_ms - self.samples[0][0])
+        if duration < 12:
+            return None
+
+        # Recent movement decides direction. A last-moment stop cancels momentum.
+        span = min(duration, RECENT_MS)
+        recent = end - self._at(time_ms - span)
+        full = end - self._at(time_ms - duration)
+        recent_length = hypot(recent.x(), recent.y())
+        length = max(hypot(full.x(), full.y()), recent_length)
+        if length < 28 or recent_length < 10:
+            return None
+        velocity = recent * (1000 / span)
+        if QPointF.dotProduct(full, recent) > 0:
+            average = full * (1000 / duration)
+            velocity = velocity * 0.65 + average * 0.35
+        # Ordinary mice have no pressure channel. A sustained sweep carries more
+        # momentum than a tiny, fast wrist twitch at the same terminal speed.
+        velocity *= 0.70 + 0.30 * min(1.0, length / 140)
+        if hypot(velocity.x(), velocity.y()) < 560:
+            return None
+        return velocity
+
+
+class Flight:
+    """Planar motion with drag, a ballistic hop and one lower rebound.
+
+    The path is sampled at fixed time steps. The window looks up elapsed time
+    so delayed paint events cannot change the landing point or launch speed.
+    """
+
+    def __init__(self, start: QPoint, velocity: QPointF, side: int, areas: Sequence[QRect]):
+        self._size = QSize(side, side)
+        self._desktop = QRegion()
+        for area in areas:
+            self._desktop |= QRegion(area)
+        if not self._fits(start):
+            start, _ = place(start, side, areas)
+        speed = hypot(velocity.x(), velocity.y())
+        # Compress very high DPI flicks instead of letting them cross a screen in one tick.
+        excess = max(0.0, speed - 2400)
+        launch = min(speed, 2400) + 1500 * excess / (1500 + excess)
+        self.duration_ms = round(300 + launch / 5)
+        distance = velocity * (launch / speed * self.duration_ms / 2000)
+        self._path = self._travel(start, distance)
+        self.landing, self.area = place(self._path[-1], side, areas)
+        self._finish_crossing()
+        self._height = min(170, 0.25 * side + 0.06 * launch) * (self.duration_ms / 1000)
+        # A downward toss should immediately follow the hand.
+        self._height *= 1 - 0.75 * max(0.0, velocity.y() / speed)
+        self._add_arc()
+
+    def _fits(self, point: QPoint) -> bool:
+        # A window can straddle touching displays, but never an unoccupied gap.
+        return (QRegion(QRect(point, self._size)) - self._desktop).isEmpty()
+
+    def _travel(self, start: QPoint, distance: QPointF):
+        steps = ceil(self.duration_ms / STEP_MS)
+        pos = QPointF(start)
+        path = [start]
+        for i in range(steps):
+            # Integral of linearly decreasing velocity over this step.
+            amount = (2 * (steps - i) - 1) / (steps * steps)
+            next_pos = pos + distance * amount
+            if self._fits(next_pos.toPoint()):
+                pos = next_pos
+            else:
+                # Reflect only the blocked component, preserving motion along the wall.
+                if self._fits(QPointF(next_pos.x(), pos.y()).toPoint()):
+                    pos.setX(next_pos.x())
+                else:
+                    distance.setX(-distance.x() * 0.28)
+                if self._fits(QPointF(pos.x(), next_pos.y()).toPoint()):
+                    pos.setY(next_pos.y())
+                else:
+                    distance.setY(-distance.y() * 0.28)
+            path.append(pos.toPoint())
+        return path
+
+    def _finish_crossing(self):
+        """Ease a landing on a monitor seam fully onto the nearer display."""
+        correction = self.landing - self._path[-1]
+        if correction.isNull():
+            return
+        last = len(self._path) - 1
+        begin = int(last * 0.70)
+        for i in range(begin + 1, last + 1):
+            u = (i - begin) / (last - begin)
+            shifted = self._path[i] + correction * (u * u * (3 - 2 * u))
+            if self._fits(shifted):
+                self._path[i] = shifted
+
+    def _lift(self, ground: QPoint, u: float) -> int:
+        """Limit height to the clear vertical space above the ground path."""
+        if u < 0.76:
+            phase, height = u / 0.76, self._height
+        else:
+            phase, height = (u - 0.76) / 0.24, self._height * 0.10
+        lift = round(4 * height * phase * (1 - phase))
+        footprint = QRect(ground, self._size)
+
+        def clear(height):
+            column = footprint.adjusted(0, -height, 0, 0)
+            return (QRegion(column) - self._desktop).isEmpty()
+
+        if clear(lift):
+            return lift
+        low, high = 0, lift
+        while low < high:
+            mid = (low + high + 1) // 2
+            if clear(mid):
+                low = mid
+            else:
+                high = mid - 1
+        return low
+
+    def _add_arc(self):
+        steps = len(self._path) - 1
+        heights = [self._lift(point, i / steps) for i, point in enumerate(self._path)]
+        # Approach a change in ceiling height from both sides. A sudden jump
+        # at a step between staggered monitors would otherwise be visible.
+        for i in range(steps):
+            heights[i + 1] = min(heights[i + 1], heights[i] + STEP_MS)
+        for i in range(steps, 0, -1):
+            heights[i - 1] = min(heights[i - 1], heights[i] + STEP_MS)
+        self._path = [p - QPoint(0, h) for p, h in zip(self._path, heights)]
+
+    def position(self, elapsed_ms: int) -> QPoint:
+        """Interpolate the flight, respecting corners in the desktop outline."""
+        if elapsed_ms >= self.duration_ms:
+            return self.landing
+        t = max(0, elapsed_ms) * (len(self._path) - 1) / self.duration_ms
+        i = int(t)
+        a, b = self._path[i], self._path[i + 1]
+        point = a + (b - a) * (t - i)
+        return point if self._fits(point) else a

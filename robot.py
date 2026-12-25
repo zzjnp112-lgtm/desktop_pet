@@ -3,12 +3,14 @@
 import json
 import random
 from pathlib import Path
+from time import monotonic
 
-from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QIcon, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from placement import corner, fit, place, work_areas
+from toss import Flick, Flight
 
 ASSETS = Path(__file__).resolve().parent / 'assets'
 SCALES = (2, 3, 4, 5)
@@ -70,6 +72,13 @@ class Robot(QWidget):
         self.remaining = 0
         self.forced_nap = False
         self.press = None
+        self.flick = None
+        self.flight = None
+        self.air_time = QElapsedTimer()
+        self.motion = QTimer(self)
+        self.motion.setTimerType(Qt.PreciseTimer)
+        self.motion.setInterval(16)
+        self.motion.timeout.connect(self.move_in_air)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
         self.clock.timeout.connect(self.advance)
@@ -100,7 +109,12 @@ class Robot(QWidget):
     def relocate(self):
         areas = work_areas()
         if areas:
+            changed = areas != self.areas
             self.areas = areas
+            if self.flight is not None:
+                if changed:
+                    self.catch()
+                return
             self.anchor, self.area = place(self.anchor, self.side, areas)
             if self.press is None:
                 self.move(fit(self.pos(), self.area, self.side))
@@ -108,7 +122,10 @@ class Robot(QWidget):
                     self.play('idle')
 
     def save(self):
-        self.prefs.setValue('anchor', self.anchor)
+        anchor = self.anchor
+        if self.flight is not None:
+            anchor, _ = place(self.pos(), self.side, self.areas)
+        self.prefs.setValue('anchor', anchor)
         self.prefs.setValue('scale', self.scale)
         self.prefs.setValue('walk', self.auto_walk)
         self.prefs.sync()
@@ -142,7 +159,7 @@ class Robot(QWidget):
         if self.index == len(self.atlas.clips[self.clip]['ms']):
             self.index = 0
             self.remaining -= 1
-            if self.remaining <= 0 and self.clip != 'lift' and not self.forced_nap:
+            if self.remaining <= 0 and self.clip not in ('lift', 'fly') and not self.forced_nap:
                 if self.clip != 'idle':
                     self.play('idle')
                 elif not self.auto_walk or random.random() < 0.25:
@@ -182,15 +199,23 @@ class Robot(QWidget):
         if event.button() == Qt.RightButton and self.press is None:
             self.menu.popup(event.globalPosition().toPoint())
         elif event.button() == Qt.LeftButton:
+            self.catch()
             self.clock.stop()
             self.press = event.globalPosition().toPoint()
+            self.flick = Flick(self.pointer_time(event), self.press)
             self.grip = self.press - self.pos()
             self.setCursor(Qt.ClosedHandCursor)
+
+    @staticmethod
+    def pointer_time(event):
+        """Use the input timestamp even if Qt delivered several events together."""
+        return event.timestamp() or round(monotonic() * 1000)
 
     def mouseMoveEvent(self, event):
         if self.press is None:
             return
         pointer = event.globalPosition().toPoint()
+        self.flick.record(self.pointer_time(event), pointer)
         if self.clip != 'lift':
             if (pointer - self.press).manhattanLength() < QApplication.startDragDistance():
                 return
@@ -201,18 +226,54 @@ class Robot(QWidget):
     def mouseReleaseEvent(self, event):
         if self.press is None or event.button() != Qt.LeftButton:
             return
-        self.press = None
+        pointer = event.globalPosition().toPoint()
+        distance = (pointer - self.press).manhattanLength()
+        dragged = self.clip == 'lift' or distance >= QApplication.startDragDistance()
+        velocity = self.flick.release(self.pointer_time(event), pointer)
+        self.press = self.flick = None
         self.setCursor(Qt.OpenHandCursor)
-        if self.clip == 'lift':
-            pointer = event.globalPosition().toPoint()
-            self.anchor, self.area = place(pointer - self.grip, self.side, self.areas, pointer)
-            self.move(self.anchor)
-            self.save()
-            self.play('land')
-        else:
+        if not dragged:
             self.greet()
+            return
+        self.forced_nap = False
+        release = pointer - self.grip
+        if velocity is None:
+            self.land(release, pointer)
+            return
+        self.flight = Flight(release, velocity, self.side, self.areas)
+        self.move(self.flight.position(0))
+        self.left = velocity.x() < 0
+        self.play('fly')
+        self.air_time.start()
+        self.motion.start()
+
+    def move_in_air(self):
+        elapsed = self.air_time.elapsed()
+        if elapsed >= self.flight.duration_ms:
+            self.land(self.flight.landing)
+            return
+        point = self.flight.position(elapsed)
+        dx = point.x() - self.x()
+        if dx and self.left != (dx < 0):
+            self.left = dx < 0
+            self.render_frame()
+        self.move(point)
+
+    def land(self, position, pointer=None):
+        self.motion.stop()
+        self.flight = None
+        self.anchor, self.area = place(position, self.side, self.areas, pointer)
+        self.move(self.anchor)
+        self.save()
+        self.play('land')
+
+    def catch(self):
+        """Cancel the flight at the visible position before another action takes over."""
+        if self.flight is not None:
+            self.land(self.pos())
 
     def change_size(self, scale):
+        self.catch()
         # Keep the foot line and the horizontal centre still when resizing.
         offset = QPoint(self.atlas.size // 2, self.atlas.floor) * (self.scale - scale)
         proposed = self.pos() + offset
@@ -244,7 +305,8 @@ class Robot(QWidget):
 
     def summon(self):
         """Restore both visibility and input, including when no tray is available."""
-        self.press = None
+        self.catch()
+        self.press = self.flick = None
         self.setCursor(Qt.OpenHandCursor)
         self.set_through(False)
         self.show()
@@ -274,8 +336,9 @@ class Robot(QWidget):
         self.render_frame()
 
     def hideEvent(self, event):
+        self.catch()
         self.clock.stop()
-        self.press = None
+        self.press = self.flick = None
         self.setCursor(Qt.OpenHandCursor)
         super().hideEvent(event)
 
@@ -331,6 +394,7 @@ class Robot(QWidget):
             self.summon()
 
     def prepare_menu(self):
+        self.catch()
         self.clock.stop()
         self.sleep_action.setText('叫醒小铆' if self.clip == 'sleep' else '打个盹')
         self.visibility_action.setText('隐藏小铆' if self.isVisible() else '显示小铆')
