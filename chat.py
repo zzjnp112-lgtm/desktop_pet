@@ -1,6 +1,7 @@
 """A compact, keyboard-focusable conversation beside the non-focusable robot."""
 
 from collections import deque
+from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPolygon,
@@ -8,12 +9,18 @@ from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPo
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 
-from chat_api import ChatClient, ChatError, MAX_INPUT, chat_profile
+from chat_api import ChatClient, ChatError, MAX_INPUT, Role, chat_profile, load_skill, skill_version
 
 HISTORY = 6
 INK = '#24344e'
 PAPER = '#fffaf0'
 MINT = '#a9f2dc'
+
+
+@dataclass
+class Conversation:
+    history: deque = field(default_factory=lambda: deque(maxlen=HISTORY), repr=False)
+    draft: str = field(default='', repr=False)
 
 
 def beside(pet, area):
@@ -130,6 +137,11 @@ QWidget { color: #24344e; font-family: "Noto Sans CJK SC", sans-serif; font-size
 QLabel { background: transparent; }
 QLabel#title { font-weight: bold; font-size: 16px; }
 QLabel#status { color: #225659; font-size: 12px; }
+QFrame#roles { background: #d6f8ec; border: 1px solid #54877f; border-radius: 7px; }
+QFrame#roles QPushButton { color: #215752; padding: 0px 6px; font-size: 13px; font-weight: bold; }
+QFrame#roles QPushButton:hover { background: #f4fffc; }
+QFrame#roles QPushButton:checked { background: #234860; color: #ffffff; }
+QFrame#roles QPushButton:focus { border: 2px solid #e99d34; }
 QPushButton { background: transparent; border: 1px solid transparent; border-radius: 5px;
               padding: 3px; font-size: 13px; }
 QPushButton:disabled { color: #557a79; }
@@ -163,7 +175,9 @@ class ChatPanel(QWidget):
         self.setStyleSheet(STYLE)
         self.background = QPixmap()
         self.tail = None
-        self.history = deque(maxlen=HISTORY)
+        self.prefs = robot.prefs
+        self.conversations = {role: Conversation() for role in Role}
+        self.role = None
         self.bubbles = deque()
         self.pending = None
         self.client = ChatClient(settings, self)
@@ -175,17 +189,32 @@ class ChatPanel(QWidget):
         layout.setContentsMargins(15, 7, 15, 19)
         layout.setSpacing(7)
         header = QHBoxLayout()
-        header.setSpacing(7)
+        header.setSpacing(6)
         header.setContentsMargins(0, 0, 0, 4)
         avatar = QLabel()
         avatar.setPixmap(robot.atlas.sprite('idle', 0, 1, False)[0].scaled(32, 32))
         header.addWidget(avatar)
-        header.addWidget(QLabel('小铆', objectName='title'))
+        self.title = QLabel('小铆', objectName='title')
+        header.addWidget(self.title)
+        self.roles = QFrame(objectName='roles')
+        selector = QHBoxLayout(self.roles)
+        selector.setContentsMargins(2, 2, 2, 2)
+        selector.setSpacing(1)
+        self.original_button = QPushButton('原版小铆')
+        self.original_button.setToolTip('原版小铆 · 使用独立对话，不附带 Skill')
+        self.skill_button = QPushButton('Skill')
+        for button, role in ((self.original_button, Role.XIAOMAO), (self.skill_button, Role.SKILL)):
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setFixedHeight(26)
+            selector.addWidget(button)
+            button.clicked.connect(lambda checked=False, target=role: self.select_role(target))
+        header.addWidget(self.roles)
         self.status = QLabel(objectName='status')
         self.idle_status = 'AI 对话'
         header.addWidget(self.status, 1)
         self.clear_button = QPushButton('清空')
-        self.clear_button.setToolTip('清空本次对话和草稿')
+        self.clear_button.setToolTip('只清空当前角色的对话和草稿')
         self.clear_button.setFixedSize(42, 30)
         self.clear_button.clicked.connect(self.clear)
         header.addWidget(self.clear_button)
@@ -230,8 +259,37 @@ class ChatPanel(QWidget):
         bottom.addWidget(self.input, 1)
         bottom.addWidget(self.send_button)
         layout.addLayout(bottom)
-        self.refresh()
+        self.show_profile()
         self.setFocusProxy(self.input)
+
+    @property
+    def history(self):
+        return self.conversations[self.role].history
+
+    def select_role(self, role):
+        if role is self.role:
+            self.input.setFocus()
+            return
+        if self.pending is not None:
+            self.client.cancel()
+        elif self.input.composing:
+            QGuiApplication.inputMethod().commit()
+        current = self.conversations[self.role]
+        current.draft = self.pending if self.pending is not None else self.input.toPlainText()
+        self.pending = None
+        self.role = role
+        self.prefs.setValue('chatRole', role.value)
+        self.prefs.sync()
+        self.reset_view()
+        for question, answer in self.history:
+            self._append(question, True)
+            self._append(answer, False)
+        restored = self.conversations[role]
+        self.input.setPlainText(restored.draft)
+        restored.draft = ''
+        self.input.moveCursor(QTextCursor.End)
+        self.show_profile()
+        self.input.setFocus()
 
     def locate(self, pet, area):
         target = beside(pet, area)
@@ -253,26 +311,62 @@ class ChatPanel(QWidget):
             self.show_profile()
 
     def show_profile(self):
+        config_error = None
         try:
-            base, _, skill = chat_profile(self.client.settings)
+            base, _, directory = chat_profile(self.client.settings)
         except ChatError as exc:
-            self.idle_status = '请检查聊天设置'
-            self.status.setToolTip(str(exc))
-            self.refresh()
+            config_error = exc
+            directory = None
+        if self.role is None:
+            saved = self.prefs.value('chatRole', Role.SKILL.value)
+            self.role = Role.SKILL if directory is not None and saved == Role.SKILL.value else Role.XIAOMAO
+        selected = self.role is Role.SKILL
+        saved_skill = self.conversations[Role.SKILL]
+        show_roles = directory is not None or selected or bool(saved_skill.history or saved_skill.draft)
+        self.roles.setVisible(show_roles)
+        self.title.setVisible(not show_roles)
+        self.original_button.setChecked(not selected)
+        self.skill_button.setChecked(selected)
+        self.input.setPlaceholderText('和 Skill 聊聊…' if selected else '和小铆说点什么…')
+        if config_error:
+            self.profile_error('设置异常', config_error)
             return
+        skill = None
+        if show_roles:
+            try:
+                if selected:
+                    skill = load_skill(directory)
+                else:
+                    self.skill_button.setText(f'Skill {skill_version(directory)}')
+                    self.skill_button.setToolTip('切到独立的 Skill 对话，发送时会附带完整角色原文')
+            except ChatError as exc:
+                self.skill_button.setText('Skill')
+                self.skill_button.setToolTip(str(exc))
+                if selected:
+                    self.profile_error('不可用', exc)
+                    return
         self.show_request(base.lower().startswith('http://'), skill.version if skill else '',
                           skill.size if skill else 0, submitted=False)
 
+    def profile_error(self, status, error):
+        self.idle_status = status
+        self.status.setToolTip(str(error))
+        self.refresh()
+
     def show_request(self, unencrypted, version, size, submitted=True):
-        self.idle_status = f'Skill {version}' if version else 'AI 对话'
-        detail = '发送当前消息和最近六轮对话。请勿输入密码或敏感信息。'
+        self.idle_status = '未加密' if unencrypted else 'AI 对话'
+        if unencrypted and self.roles.isHidden():
+            self.idle_status = 'AI 对话 · 未加密'
+        detail = '发送当前消息和本角色最近六轮对话。请勿输入密码或敏感信息。'
         if version:
+            self.skill_button.setText(f'Skill {version}')
             state = '本次请求已附带' if submitted else '已载入，发送消息时将附带'
             detail = f'{state}完整 SKILL.md（{version}，{size:,} 字节）。\n' + detail
         if unencrypted:
-            self.idle_status += ' · 未加密'
             detail += '\n当前连接使用 HTTP，传输内容未加密。'
         self.status.setToolTip(detail)
+        if version:
+            self.skill_button.setToolTip(detail)
         self.refresh()
 
     def panel_image(self):
@@ -325,12 +419,14 @@ class ChatPanel(QWidget):
         self.clear_button.setEnabled(busy or bool(self.bubbles) or bool(draft) or self.notice.isVisible())
         self.send_button.setText('停止' if busy else '发送')
         self.input.setReadOnly(busy)
-        self.status.setText('正在回复…' if busy else self.idle_status)
+        self.status.setText('回复中…' if busy else self.idle_status)
 
     def _append(self, text, outgoing):
         self.welcome.hide()
         self.scroll.show()
         bubble = Bubble(outgoing)
+        if not outgoing and self.role is Role.SKILL:
+            bubble.setAccessibleName(self.skill_button.text())
         self.rows.addWidget(bubble, 0, Qt.AlignRight if outgoing else Qt.AlignLeft)
         self.bubbles.append(bubble)
         bubble.display(text, self.width() - 82)
@@ -376,7 +472,7 @@ class ChatPanel(QWidget):
         self.input.setFocus()
         bar = self.scroll.verticalScrollBar()
         bar.setValue(bar.maximum())
-        self.client.send(self.history, text)
+        self.client.send(self.history, text, self.role)
 
     def finish(self, text):
         self.update_reply(text)
@@ -399,16 +495,22 @@ class ChatPanel(QWidget):
         self.show_profile()
         self.input.setFocus()
 
-    def clear(self):
-        self.client.cancel()
-        self.pending = None
-        self.history.clear()
+    def reset_view(self):
+        self.follow = True
+        self.input.composing = False
         while self.bubbles:
             self._remove(self.bubbles.pop())
         self.welcome.show()
         self.scroll.hide()
         self.notice.hide()
+        self.notice.clear()
         self.input.clear()
         self.input.document().clearUndoRedoStacks()
+
+    def clear(self):
+        self.client.cancel()
+        self.pending = None
+        self.conversations[self.role] = Conversation()
+        self.reset_view()
         self.show_profile()
         self.input.setFocus()

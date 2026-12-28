@@ -15,7 +15,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from chat_api import ChatClient
+from chat_api import ChatClient, Connection, PERSONA, Role, SKILL_CONTEXT
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -24,6 +24,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.server.requests.append(data)
         self.server.questions.append(data['input'])
         prompt = data['input'][-1]['content']
         if self.path != '/v1/responses' or self.headers.get('Authorization') != 'Bearer dummy':
@@ -73,6 +74,7 @@ class Network(unittest.TestCase):
 
     def setUp(self):
         self.server.questions = []
+        self.server.requests = []
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         env = patch.dict(os.environ, OPENAI_API_KEY='dummy', OPENAI_MODEL='local-test',
@@ -106,6 +108,56 @@ class Network(unittest.TestCase):
         self.assertEqual(self.answers, ['Hi'])
         self.assertEqual(self.errors, [])
         self.assertEqual(self.server.questions, [[{'role': 'user', 'content': 'one'}]])
+
+    def use_role(self):
+        root = self.client.settings.parent
+        (root / 'meta.json').write_text('{"version":"v24"}')
+        (root / 'manifest.json').write_text('{"entrypoints":{"default":"SKILL.md"}}')
+        (root / 'skill.md').write_text('old-style')
+        api = Connection(os.environ['OPENAI_BASE_URL'], 'local-test', 'dummy', str(root))
+        config = patch('chat_api.connection', return_value=api)
+        config.start()
+        self.addCleanup(config.stop)
+        return root / 'SKILL.md'
+
+    def test_full_skill_reloads_and_original_uses_only_the_builtin_role(self):
+        entry = self.use_role()
+        prompt = '虚构的设定' * 2400 + '\n末尾规则\n'
+        entry.write_text(prompt)
+        self.client.send([], 'a', Role.SKILL)
+        self.wait()
+        entry.unlink()
+        self.client.send([], 'b', Role.XIAOMAO)
+        self.wait()
+        entry.write_text('new-version')
+        self.client.send([('a', 'Hi')], 'c', Role.SKILL)
+        self.wait()
+        self.assertFalse(self.errors)
+        self.assertEqual([r['instructions'] for r in self.server.requests],
+                         [SKILL_CONTEXT + '\n\n' + prompt, PERSONA, SKILL_CONTEXT + '\n\nnew-version'])
+        self.assertEqual([m['content'] for m in self.server.questions[-1]], ['a', 'Hi', 'c'])
+
+    def test_invalid_skill_does_not_fall_back_or_post_a_request(self):
+        entry = self.use_role()
+        for content in (b'', b'\xff', b'x' * (256 * 1024 + 1)):
+            entry.write_bytes(content)
+            self.client.send([], 'private', Role.SKILL)
+            self.assertIsNone(self.client.reply)
+        self.assertEqual(len(self.errors), 3)
+        self.assertFalse(self.server.requests)
+
+    def test_other_role_cannot_override_destination_guard(self):
+        self.client.send([], 'a', Role.XIAOMAO)
+        self.wait()
+        os.environ['OPENAI_BASE_URL'] = os.environ['OPENAI_BASE_URL'].replace('127.0.0.1', 'localhost')
+        entry = self.use_role()
+        entry.write_text('new-role')
+        self.client.send([], 'b', Role.SKILL)
+        self.wait()
+        self.assertEqual(self.answers, ['Hi', 'Hi'])
+        self.client.send([('a', 'Hi')], 'c', Role.XIAOMAO)
+        self.assertIn('清空', self.errors[0])
+        self.assertEqual(len(self.server.requests), 2)
 
     def test_redirect_is_not_followed_and_error_body_is_private(self):
         for question in ('redirect', 'unauthorized'):

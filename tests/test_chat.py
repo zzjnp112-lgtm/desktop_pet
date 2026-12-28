@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from chat import HISTORY, beside
-from chat_api import ChatError, MAX_INPUT, ResponseStream, connection, request_body
+from chat_api import ChatError, MAX_INPUT, ResponseStream, Role, connection, request_body
 from robot import Robot
 
 
@@ -152,6 +152,104 @@ class Panel(unittest.TestCase):
     def pump(self):
         for _ in range(6):
             self.app.processEvents()
+
+    def enable_roles(self):
+        c = self.panel
+        root = c.client.settings.parent / 'role'
+        root.mkdir()
+        (root / 'meta.json').write_text('{"version":"v24"}')
+        (root / 'manifest.json').write_text('{"entrypoints":{"default":"SKILL.md"}}')
+        (root / 'SKILL.md').write_text('Demo')
+        c.client.settings.write_text(json.dumps({
+            'codex_base_url': 'http://127.0.0.1:1/v1', 'skill_dir': str(root)}))
+        c.show_profile()
+        self.pump()
+        return root
+
+    def test_role_switch_separates_history_drafts_undo_and_clear(self):
+        c = self.panel
+        self.assertFalse(c.roles.isVisible())
+        self.enable_roles()
+        self.assertTrue(c.original_button.isChecked())
+        self.assertEqual(c.skill_button.text(), 'Skill v24')
+        c.input.setPlainText('机器人问题')
+        c.send()
+        self.assertEqual(self.send.call_args.args[-1], Role.XIAOMAO)
+        c.client.answered.emit('机器人回答')
+        c.input.insertPlainText('机器人草稿')
+        QTest.mouseClick(c.skill_button, Qt.LeftButton)
+        self.assertFalse(c.history or c.bubbles or c.input.toPlainText())
+        self.assertFalse(c.input.document().isUndoAvailable())
+        c.input.setPlainText('角色问题')
+        c.send()
+        self.assertEqual(self.send.call_args.args[-1], Role.SKILL)
+        c.client.answered.emit('角色回答')
+        c.input.setPlainText('角色草稿')
+        c.original_button.click()
+        self.assertEqual([b.toPlainText() for b in c.bubbles], ['机器人问题', '机器人回答'])
+        self.assertEqual(c.input.toPlainText(), '机器人草稿')
+        c.clear_button.click()
+        c.skill_button.click()
+        self.assertEqual(list(c.history), [('角色问题', '角色回答')])
+        self.assertEqual(c.input.toPlainText(), '角色草稿')
+        c.original_button.click()
+        self.assertFalse(c.history or c.bubbles or c.input.toPlainText())
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_switch_during_stream_restores_question_and_excludes_partial_text(self):
+        c = self.panel
+        self.enable_roles()
+        c.skill_button.click()
+        c.input.setPlainText('写到一半的问题')
+        c.send()
+        c.client.partial.emit('未完成')
+        with patch.object(c.client, 'cancel') as cancel:
+            c.skill_button.click()
+            cancel.assert_not_called()
+            c.original_button.click()
+            cancel.assert_called_once()
+        self.assertFalse(c.pending or c.bubbles or c.input.toPlainText())
+        c.skill_button.click()
+        self.assertEqual(c.input.toPlainText(), '写到一半的问题')
+        self.assertFalse(c.history or c.bubbles or c.input.isReadOnly())
+
+    def test_role_preference_survives_restart_without_transcript(self):
+        self.enable_roles()
+        def reopen():
+            pet = Robot(self.prefs)
+            self.addCleanup(pet.deleteLater)
+            self.addCleanup(pet.tray.hide)
+            self.addCleanup(pet.hide)
+            pet.show()
+            self.pump()
+            return pet.chat
+
+        first = reopen()
+        self.assertTrue(first.skill_button.isChecked())
+        first.original_button.click()
+        first.input.setPlainText('不保存')
+        second = reopen()
+        self.assertTrue(second.original_button.isChecked())
+        self.assertFalse(second.input.toPlainText() or second.history)
+        second.skill_button.click()
+        self.assertTrue(reopen().skill_button.isChecked())
+        self.assertEqual(self.prefs.value('chatRole'), 'skill')
+        self.assertNotIn('不保存', Path(self.prefs.fileName()).read_text())
+
+    def test_missing_skill_still_allows_original_and_restores_on_repair(self):
+        c = self.panel
+        root = self.enable_roles()
+        (root / 'SKILL.md').unlink()
+        c.skill_button.click()
+        self.assertEqual(c.status.text(), '不可用')
+        c.original_button.click()
+        self.assertEqual(c.status.text(), '未加密')
+        (root / 'SKILL.md').write_text('updated')
+        (root / 'meta.json').write_text('{"version":"v25"}')
+        c.skill_button.click()
+        self.assertEqual(c.skill_button.text(), 'Skill v25')
+        self.assertIn('7 字节', c.skill_button.toolTip())
+        self.send.assert_not_called()
 
     def test_menu_escape_close_and_restore_visibility(self):
         p, c = self.pet, self.panel
