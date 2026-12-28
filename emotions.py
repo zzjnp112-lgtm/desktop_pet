@@ -36,11 +36,11 @@ class Reactions:
         self.reset_stroke()
 
     def tap(self, now, head, asleep):
-        if not 0 <= now - self.last_tap <= 500:
+        if self.taps == 3 or not 0 <= now - self.last_tap <= 500:
             self.taps = 0
         self.taps += 1
         self.last_tap = now
-        if self.taps >= 3:
+        if self.taps == 3:
             return Mood.ANNOYED
         if asleep:
             return Mood.SURPRISED

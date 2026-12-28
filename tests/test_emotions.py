@@ -192,6 +192,47 @@ class Interaction(unittest.TestCase):
         self.assertEqual(p.clip, 'grump')
         self.assertFalse(p.bubble.geometry().intersects(p.chat.geometry()))
 
+    def test_a_fresh_double_click_right_after_a_protest_toggles_chat_once(self):
+        p = self.pet
+        for start, expected in [(100, True), (1100, False)]:
+            self.tap(start)
+            self.tap(start + 70, double=True)
+            self.tap(start + 140)
+            self.assertEqual(p.mood, Mood.ANNOYED)
+            # Qt may pair the third and fourth presses, leaving the fifth unmarked.
+            self.tap(start + 255, double=True)
+            self.assertEqual(p.chat_enabled, not expected)
+            self.assertFalse(p.chat_toggle.isActive())
+            self.tap(start + 325)
+            self.assertTrue(p.chat_toggle.isActive())
+            loop = QEventLoop()
+            p.chat_toggle.timeout.connect(loop.quit)
+            QTimer.singleShot(800, loop.quit)
+            loop.exec()
+            self.assertEqual(p.chat_enabled, expected)
+            self.assertEqual(p.chat.isVisible(), expected)
+
+    def test_two_rapid_triples_protest_twice_without_opening_chat(self):
+        p = self.pet
+        for i in range(6):
+            self.tap(100 + 80 * i, double=bool(i % 2))
+            if (i + 1) % 3 == 0:
+                self.assertEqual(p.mood, Mood.ANNOYED)
+                self.assertFalse(p.chat_toggle.isActive())
+        self.assertIsNone(p.chat)
+
+    def test_new_pair_after_protest_respects_mouse_distance_and_interval(self):
+        p = self.pet
+        for start, shift, delay in [(100, 12, 70), (1800, 0, 650)]:
+            self.tap(start)
+            self.tap(start + 70, double=True)
+            self.tap(start + 140)
+            self.tap(start + 235, double=True)
+            self.event(QEvent.MouseButtonPress, start + 235 + delay, 32 + shift)
+            self.event(QEvent.MouseButtonRelease, start + 260 + delay, 32 + shift)
+            self.assertFalse(p.chat_toggle.isActive())
+            self.assertIsNone(p.chat)
+
     def test_landing_reactions_and_airborne_catch(self):
         p = self.pet
         for n in range(5):

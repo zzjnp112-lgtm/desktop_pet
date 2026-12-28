@@ -82,6 +82,7 @@ class Robot(QWidget):
         self.chat_toggle.setSingleShot(True)
         self.chat_toggle.timeout.connect(self.double_tap)
         self.double_press = False
+        self.previous_press = None
         self.areas = work_areas()
         self.setFixedSize(self.side, self.side)
         saved = prefs.value('anchor')
@@ -291,9 +292,11 @@ class Robot(QWidget):
             self.catch()
             self.clock.stop()
             self.eyes_clock.stop()
-            self.double_press = False
             self.press = event.globalPosition().toPoint()
-            self.flick = Flick(self.pointer_time(event), self.press)
+            now = self.pointer_time(event)
+            self.double_press = self.pairs_with_previous(now)
+            self.previous_press = now, self.press
+            self.flick = Flick(now, self.press)
             self.grip = self.press - self.pos()
             self.setCursor(Qt.ClosedHandCursor)
 
@@ -306,6 +309,16 @@ class Robot(QWidget):
             self.double_press = True
         else:
             super().mouseDoubleClickEvent(event)
+
+    def pairs_with_previous(self, now):
+        """Qt can pair clicks 3 and 4 even though click 3 completed a protest."""
+        if self.reactions.taps != 1 or self.previous_press is None:
+            return False
+        when, point = self.previous_press
+        delta = self.press - point
+        hints = QApplication.styleHints()
+        return (0 <= now - when < hints.mouseDoubleClickInterval() and
+                max(abs(delta.x()), abs(delta.y())) <= hints.mouseDoubleClickDistance())
 
     @staticmethod
     def pointer_time(event):
@@ -350,7 +363,7 @@ class Robot(QWidget):
         if not dragged:
             mood = self.reactions.tap(self.pointer_time(event), self.grip.y() < 23 * self.scale,
                                       self.clip == 'sleep')
-            if self.double_press and self.reactions.taps < 3:
+            if self.double_press and self.reactions.taps == 2:
                 # A third tap turns the gesture into a protest instead of opening chat.
                 self.chat_toggle.start(250)
                 self.greet()
