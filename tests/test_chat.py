@@ -295,3 +295,17 @@ class Panel(unittest.TestCase):
                     rect = beside(pet, area)
                     self.assertTrue(area.contains(rect))
                     self.assertFalse(rect.intersects(pet))
+
+    def test_input_mask_follows_the_tail_and_excludes_clear_corners(self):
+        panel = self.panel
+        area = QRect(0, 0, 1100, 860)
+        for x in (10, 490, 962):
+            panel.locate(QRect(x, 680, 128, 128), area)
+            mask = panel.mask()
+            self.assertTrue(mask.contains(panel.rect().center()))
+            self.assertFalse(mask.contains(QPoint(0, 0)))
+            self.assertFalse(mask.contains(QPoint(70, panel.height() - 4)))
+            self.assertTrue(mask.contains(QPoint(panel.tail, panel.height() - 6)))
+        panel.locate(QRect(490, 0, 128, 128), area)
+        self.assertIsNone(panel.tail)
+        self.assertFalse(panel.mask().contains(QPoint(panel.width() // 2, panel.height() - 6)))

@@ -3,7 +3,8 @@
 from collections import deque
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygon, QTextCursor, QTextOption
+from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPolygon,
+                           QTextCursor, QTextOption)
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 
@@ -160,6 +161,7 @@ class ChatPanel(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setStyleSheet(STYLE)
+        self.background = QPixmap()
         self.tail = None
         self.history = deque(maxlen=HISTORY)
         self.bubbles = deque()
@@ -234,9 +236,15 @@ class ChatPanel(QWidget):
     def locate(self, pet, area):
         target = beside(pet, area)
         self.setGeometry(target)
-        self.tail = None
+        tail = None
         if target.bottom() < pet.top():
-            self.tail = max(22, min(target.width() - 22, pet.center().x() - target.left()))
+            tail = max(22, min(target.width() - 22, pet.center().x() - target.left()))
+        if self.background.size() == self.size() and tail == self.tail:
+            return
+        self.tail = tail
+        self.background = self.panel_image()
+        # Match the input region and the visible pixels even without an X11 compositor.
+        self.setMask(self.background.mask())
         self.update()
 
     def showEvent(self, event):
@@ -248,8 +256,10 @@ class ChatPanel(QWidget):
             self.idle_status = '请检查聊天设置'
         self.refresh()
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
+    def panel_image(self):
+        image = QPixmap(self.size())
+        image.fill(Qt.transparent)
+        painter = QPainter(image)
         w, h = self.width() - 3, self.height() - 12
         edge = [QPoint(2, 8), QPoint(8, 2), QPoint(w - 6, 2), QPoint(w, 8),
                 QPoint(w, h - 6), QPoint(w - 6, h)]
@@ -262,6 +272,12 @@ class ChatPanel(QWidget):
         painter.drawPolygon(QPolygon(edge))
         painter.setBrush(QColor(MINT))
         painter.drawPolygon(QPolygon(edge[:4] + [QPoint(w, 46), QPoint(2, 46)]))
+        painter.end()
+        return image
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.background)
         painter.end()
 
     def closeEvent(self, event):
