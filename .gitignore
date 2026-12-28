@@ -13,6 +13,8 @@ venv/
 # Private desktop settings and QA evidence
 chat.json
 auth.json
+skill.md
+/*-skill-portable/
 *.ini
 *.sock
 *.sock.lock

@@ -19,6 +19,7 @@ PERSONA = (
     '看不到桌面，不能执行命令、操作电脑或访问文件。'
 )
 MAX_INPUT = 2000
+MAX_STYLE = 4096
 MAX_RESPONSE = 1024 * 1024
 TIMEOUT_MS = 60000
 
@@ -113,14 +114,31 @@ def connection(settings):
         raise ChatError('读取聊天设置失败，请检查模型配置和文件权限。') from None
 
 
-def request_body(model, history, question):
+def chat_instructions(settings):
+    """Read the optional local style on each turn. Its contents go to the model."""
+    try:
+        with settings.with_name('skill.md').open(encoding='utf-8-sig') as file:
+            style = file.read(MAX_STYLE + 1)
+    except FileNotFoundError:
+        return PERSONA
+    except (OSError, UnicodeError):
+        raise ChatError('无法读取对话风格，请检查 skill.md 的权限和 UTF-8 编码。') from None
+    if len(style) > MAX_STYLE:
+        raise ChatError(f'请将 skill.md 精简到 {MAX_STYLE} 字以内，只保留对话风格。')
+    style = style.strip()
+    if not style:
+        return PERSONA
+    return f'{PERSONA}\n\n保留小铆的身份和能力范围，按以下风格聊天：\n{style}'
+
+
+def request_body(model, history, question, instructions=PERSONA):
     """Send completed exchanges and the new question, without tools or desktop context."""
     messages = []
     for user, assistant in history:
         messages.extend([{'role': 'user', 'content': user},
                          {'role': 'assistant', 'content': assistant}])
     messages.append({'role': 'user', 'content': question})
-    data = dict(model=model, instructions=PERSONA, input=messages, stream=True,
+    data = dict(model=model, instructions=instructions, input=messages, stream=True,
                 store=False, max_output_tokens=2048)
     if model.startswith('gpt-6'):
         data['reasoning'] = {'effort': 'low'}
@@ -220,6 +238,7 @@ class ChatClient(QObject):
             return
         try:
             api = connection(self.settings)
+            instructions = chat_instructions(self.settings)
         except ChatError as exc:
             self.failed.emit(str(exc))
             return
@@ -237,7 +256,7 @@ class ChatClient(QObject):
         proxy = QNetworkProxy.NoProxy if api.base.startswith('http://') else QNetworkProxy.DefaultProxy
         self.network.setProxy(QNetworkProxy(proxy))
         self.stream = ResponseStream()
-        reply = self.network.post(req, request_body(api.model, history, question))
+        reply = self.network.post(req, request_body(api.model, history, question, instructions))
         self.reply = reply
         reply.readyRead.connect(self._read)
         reply.finished.connect(self._read)
