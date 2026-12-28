@@ -9,6 +9,7 @@ from PySide6.QtCore import QElapsedTimer, QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QIcon, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
+from chat import ChatPanel
 from placement import corner, fit, place, work_areas
 from toss import Flick, Flight
 
@@ -58,6 +59,8 @@ class Robot(QWidget):
         if self.scale not in SCALES:
             self.scale = 3
         self.auto_walk = prefs.value('walk', True, type=bool)
+        self.chat_enabled = prefs.value('showChat', False, type=bool)
+        self.chat = None
         self.through = False
         self.areas = work_areas()
         self.setFixedSize(self.side, self.side)
@@ -118,6 +121,7 @@ class Robot(QWidget):
             self.anchor, self.area = place(self.anchor, self.side, areas)
             if self.press is None:
                 self.move(fit(self.pos(), self.area, self.side))
+                self.sync_chat()
                 if self.clip == 'walk':
                     self.play('idle')
 
@@ -128,6 +132,7 @@ class Robot(QWidget):
         self.prefs.setValue('anchor', anchor)
         self.prefs.setValue('scale', self.scale)
         self.prefs.setValue('walk', self.auto_walk)
+        self.prefs.setValue('showChat', self.chat_enabled)
         self.prefs.sync()
 
     def play(self, name, loops=1):
@@ -161,6 +166,8 @@ class Robot(QWidget):
             self.remaining -= 1
             if self.remaining <= 0 and self.clip not in ('lift', 'fly') and not self.forced_nap:
                 if self.clip != 'idle':
+                    self.play('idle')
+                elif self.chat_enabled:
                     self.play('idle')
                 elif not self.auto_walk or random.random() < 0.25:
                     self.play('sleep', random.randint(3, 6))
@@ -206,6 +213,12 @@ class Robot(QWidget):
             self.grip = self.press - self.pos()
             self.setCursor(Qt.ClosedHandCursor)
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.set_chat(not self.chat_enabled)
+        else:
+            super().mouseDoubleClickEvent(event)
+
     @staticmethod
     def pointer_time(event):
         """Use the input timestamp even if Qt delivered several events together."""
@@ -221,6 +234,7 @@ class Robot(QWidget):
                 return
             self.forced_nap = False
             self.play('lift')
+            self.sync_chat()
         self.move(pointer - self.grip)
 
     def mouseReleaseEvent(self, event):
@@ -241,6 +255,7 @@ class Robot(QWidget):
             self.land(release, pointer)
             return
         self.flight = Flight(release, velocity, self.side, self.areas)
+        self.sync_chat()
         self.move(self.flight.position(0))
         self.left = velocity.x() < 0
         self.play('fly')
@@ -266,6 +281,7 @@ class Robot(QWidget):
         self.move(self.anchor)
         self.save()
         self.play('land')
+        self.sync_chat()
 
     def catch(self):
         """Cancel the flight at the visible position before another action takes over."""
@@ -282,6 +298,7 @@ class Robot(QWidget):
         self.setFixedSize(self.side, self.side)
         self.anchor, self.area = place(proposed, self.side, self.areas)
         self.move(self.anchor)
+        self.sync_chat()
         self.save()
         if self.clip == 'walk':
             self.play('idle')
@@ -302,6 +319,43 @@ class Robot(QWidget):
             self.pass_action.setChecked(enabled)
             if self.windowHandle() is not None:
                 self.windowHandle().setFlag(Qt.WindowTransparentForInput, enabled)
+            if enabled and self.chat_enabled:
+                self.set_chat(False)
+
+    def set_chat(self, enabled):
+        """Remember explicit toggles. Hiding during a drag keeps the draft and preference."""
+        self.chat_enabled = enabled
+        self.chat_action.setChecked(enabled)
+        if enabled:
+            self.set_through(False)
+            if not self.isVisible():
+                self.show()
+            if self.press is None and self.flight is None:
+                self.greet()
+        self.sync_chat()
+        self.save()
+        if enabled and self.chat is not None and self.chat.isVisible():
+            self.chat.raise_()
+            self.chat.activateWindow()
+            self.chat.input.setFocus()
+
+    def sync_chat(self):
+        if (not self.chat_enabled or not self.isVisible() or self.flight is not None or
+                (self.press is not None and self.clip == 'lift')):
+            if self.chat is not None:
+                self.chat.conceal()
+            return
+        if self.chat is None:
+            settings = Path(self.prefs.fileName()).with_name('chat.json')
+            self.chat = ChatPanel(self, settings)
+            self.chat.dismissed.connect(lambda: self.set_chat(False))
+        self.chat.locate(self.geometry(), self.area)
+        self.chat.show()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if self.chat is not None and self.chat.isVisible():
+            self.sync_chat()
 
     def summon(self):
         """Restore both visibility and input, including when no tray is available."""
@@ -312,6 +366,7 @@ class Robot(QWidget):
         self.show()
         self.greet()
         self.raise_()
+        self.sync_chat()
 
     def come_home(self):
         self.anchor = corner(self.areas[0], self.side)
@@ -334,8 +389,11 @@ class Robot(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.render_frame()
+        self.sync_chat()
 
     def hideEvent(self, event):
+        if self.chat is not None:
+            self.chat.conceal()
         self.catch()
         self.clock.stop()
         self.press = self.flick = None
@@ -360,6 +418,10 @@ class Robot(QWidget):
         self.menu.aboutToShow.connect(self.prepare_menu)
         self.menu.aboutToHide.connect(self.resume_after_menu)
         self.menu.addAction('打个招呼', self.summon)
+        self.chat_action = self.menu.addAction('显示对话框')
+        self.chat_action.setCheckable(True)
+        self.chat_action.setChecked(self.chat_enabled)
+        self.chat_action.triggered.connect(self.set_chat)
         self.walk_action = self.menu.addAction('走两步', self.stroll)
         self.sleep_action = self.menu.addAction('打个盹', self.toggle_nap)
         self.menu.addSeparator()

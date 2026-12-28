@@ -112,6 +112,7 @@ def main():
 
     server.newConnection.connect(accept)
     app.aboutToQuit.connect(pet.save)
+    app.aboutToQuit.connect(lambda: pet.chat and pet.chat.client.cancel())
     app.aboutToQuit.connect(pet.tray.hide)
     pet.show()
     try:

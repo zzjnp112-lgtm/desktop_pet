@@ -1,0 +1,287 @@
+"""Text-only Responses requests. Credentials and conversation stay out of QSettings."""
+
+from dataclasses import dataclass, field
+import ipaddress
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest
+
+DEFAULT_API = 'https://api.openai.com/v1'
+DEFAULT_MODEL = 'gpt-6.3-astra'
+PERSONA = (
+    '你是小铆，一只住在桌面上的像素小机器人，正在和用户聊天。'
+    '说话自然、温暖、简洁，优先使用对方的语言。日常聊天回复一到三句话，'
+    '需要解释时可以展开。用纯文本。你只能看到本对话发来的文字，'
+    '看不到桌面，不能执行命令、操作电脑或访问文件。'
+)
+MAX_INPUT = 2000
+MAX_RESPONSE = 1024 * 1024
+TIMEOUT_MS = 60000
+
+
+class ChatError(Exception):
+    """A message safe to show in the conversation."""
+
+
+@dataclass(frozen=True)
+class Connection:
+    base: str
+    model: str
+    key: str = field(repr=False)
+
+
+def _check_url(base, pinned):
+    """Only a user-pinned Codex service may use plain HTTP on a private LAN."""
+    p = urlsplit(base)
+    if (not p.hostname or p.username is not None or p.password is not None or
+            p.query or p.fragment or '\\' in base or any(ch.isspace() for ch in base)
+            or p.port == 0):
+        raise ChatError('模型地址无效，请检查聊天设置。')
+    if p.scheme == 'https':
+        return
+    if p.scheme == 'http':
+        if p.hostname in ('localhost', '127.0.0.1', '::1'):
+            return
+        if pinned:
+            address = ipaddress.ip_address(p.hostname)
+            if any(address in ipaddress.ip_network(network) for network in
+                   ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7')):
+                return
+    raise ChatError('请使用 HTTPS 模型地址。')
+
+
+def _codex(base):
+    """Use only API-key mode, and only with the same endpoint explicitly selected locally."""
+    try:
+        import tomllib
+    except ImportError:
+        try:
+            import tomli as tomllib
+        except ImportError:
+            raise ChatError('读取 Codex 设置需要 tomli，请按 README 安装。') from None
+    root = Path.home() / '.codex'
+    config = tomllib.loads((root / 'config.toml').read_text(encoding='utf-8'))
+    name = config.get('model_provider', 'openai')
+    if name == 'openai':
+        url = config.get('openai_base_url', DEFAULT_API)
+    else:
+        provider = config['model_providers'][name]
+        if provider.get('wire_api', 'responses') != 'responses' or not provider.get('requires_openai_auth'):
+            raise ChatError('当前 Codex 服务未启用 API 密钥模式的 Responses 接口。')
+        url = provider['base_url']
+    if url.rstrip('/') != base:
+        raise ChatError('Codex 的服务地址已改变，请重新确认聊天设置。')
+    auth = json.loads((root / 'auth.json').read_text(encoding='utf-8'))
+    if not auth.get('OPENAI_API_KEY'):
+        raise ChatError('请使用 Codex 的 API 密钥模式，或单独设置 OPENAI_API_KEY。')
+    return Connection(base, config.get('model', DEFAULT_MODEL), auth['OPENAI_API_KEY'])
+
+
+def selected_base(settings):
+    """Resolve the destination for the UI without opening a credential file."""
+    try:
+        if settings.exists():
+            selection = json.loads(settings.read_text(encoding='utf-8'))
+            return selection['codex_base_url'].rstrip('/'), True
+        return os.environ.get('OPENAI_BASE_URL', DEFAULT_API).rstrip('/'), False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ChatError('无法读取 chat.json，请检查聊天设置。') from None
+
+
+def connection(settings):
+    """An absent local selection uses the standard API environment, never implicit Codex auth."""
+    try:
+        base, pinned = selected_base(settings)
+        _check_url(base, pinned)
+        if pinned:
+            result = _codex(base)
+        else:
+            if not os.environ.get('OPENAI_API_KEY'):
+                raise ChatError('还没接入模型。请按 README 配置 OPENAI_API_KEY。')
+            result = Connection(base, os.environ.get('OPENAI_MODEL', DEFAULT_MODEL),
+                                os.environ['OPENAI_API_KEY'])
+        if (not isinstance(result.model, str) or not result.model.strip() or
+                not isinstance(result.key, str) or not result.key.isascii() or
+                not result.key.isprintable() or not result.key.strip()):
+            raise ChatError('请检查模型名称和 API 密钥。')
+        return result
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ChatError('读取聊天设置失败，请检查模型配置和文件权限。') from None
+
+
+def request_body(model, history, question):
+    """Send completed exchanges and the new question, without tools or desktop context."""
+    messages = []
+    for user, assistant in history:
+        messages.extend([{'role': 'user', 'content': user},
+                         {'role': 'assistant', 'content': assistant}])
+    messages.append({'role': 'user', 'content': question})
+    data = dict(model=model, instructions=PERSONA, input=messages, stream=True,
+                store=False, max_output_tokens=2048)
+    if model.startswith('gpt-6'):
+        data['reasoning'] = {'effort': 'low'}
+    return json.dumps(data, ensure_ascii=False).encode('utf-8')
+
+
+def _failure(status):
+    if status in (401, 403):
+        return '模型拒绝了访问，请检查密钥和权限。'
+    if status in (400, 404, 422):
+        return '请检查模型名称和 Responses 接口地址。'
+    if status == 429:
+        return '请求太频繁或额度不足，稍后再试吧。'
+    if status and 300 <= status < 400:
+        return '模型服务地址发生跳转，已停止发送。'
+    if status and status >= 500:
+        return '模型服务暂时不可用，稍后再试吧。'
+    return '暂时连不上模型，请检查网络后重试。'
+
+
+class ResponseStream:
+    """Decode UTF-8 SSE across arbitrary byte boundaries. Only completed replies enter history."""
+
+    def __init__(self):
+        self.buffer = b''
+        self.lines = []
+        self.text = ''
+        self.complete = False
+        self.received = 0
+
+    def feed(self, chunk, final=False):
+        self.received += len(chunk)
+        if self.received > MAX_RESPONSE:
+            raise ChatError('回复过长，请试试更短的问题。')
+        self.buffer += chunk
+        if self.buffer.lstrip().startswith(b'{'):
+            if final:
+                self._finish(json.loads(self.buffer))
+            return
+        if final:
+            self.buffer += b'\n\n'
+        lines = self.buffer.split(b'\n')
+        self.buffer = lines.pop()
+        for line in lines:
+            line = line.rstrip(b'\r')
+            if line.startswith(b'data:'):
+                self.lines.append(line[5:].lstrip())
+            elif not line and self.lines:
+                data = b'\n'.join(self.lines)
+                self.lines.clear()
+                if data != b'[DONE]':
+                    self._event(json.loads(data))
+                    if self.complete:
+                        return
+
+    def _event(self, event):
+        kind = event.get('type')
+        if kind in ('response.output_text.delta', 'response.refusal.delta'):
+            self.text += event['delta']
+        elif kind == 'response.completed':
+            self._finish(event['response'])
+        elif kind in ('error', 'response.failed', 'response.incomplete'):
+            raise ChatError('回复中断了，可以重新发送。')
+
+    def _finish(self, data):
+        if data.get('status') != 'completed':
+            raise ChatError('没有收到完整回复，请重试。')
+        parts = [part for item in data.get('output', []) if item.get('type') == 'message'
+                 for part in item.get('content', [])]
+        full = '\n'.join(part.get('text') or part.get('refusal', '') for part in parts)
+        self.text = (full or self.text).strip()
+        if not self.text:
+            raise ChatError('没有收到文字回复，请重试。')
+        self.complete = True
+
+
+class ChatClient(QObject):
+    """One cancellable, asynchronous request. Old reply signals cannot affect a new request."""
+
+    partial = Signal(str)
+    answered = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.network = QNetworkAccessManager(self)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(lambda: self._fail('等得有点久，请稍后再试。'))
+        self.reply = None
+        self.stream = None
+        self.target = None
+
+    def send(self, history, question):
+        if self.reply is not None:
+            return
+        try:
+            api = connection(self.settings)
+        except ChatError as exc:
+            self.failed.emit(str(exc))
+            return
+        if history and self.target != api.base:
+            self.failed.emit('模型服务已切换，请先清空原来的对话。')
+            return
+        self.target = api.base
+        req = QNetworkRequest(QUrl(api.base + '/responses'))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
+        req.setAttribute(QNetworkRequest.CookieLoadControlAttribute, QNetworkRequest.Manual)
+        req.setAttribute(QNetworkRequest.CookieSaveControlAttribute, QNetworkRequest.Manual)
+        req.setRawHeader(b'Content-Type', b'application/json')
+        req.setRawHeader(b'Accept', b'text/event-stream')
+        req.setRawHeader(b'Authorization', b'Bearer ' + api.key.encode('ascii'))
+        proxy = QNetworkProxy.NoProxy if api.base.startswith('http://') else QNetworkProxy.DefaultProxy
+        self.network.setProxy(QNetworkProxy(proxy))
+        self.stream = ResponseStream()
+        reply = self.network.post(req, request_body(api.model, history, question))
+        self.reply = reply
+        reply.readyRead.connect(self._read)
+        reply.finished.connect(self._read)
+        self.timer.start(TIMEOUT_MS)
+
+    def _read(self):
+        reply = self.sender()
+        if reply is not self.reply:
+            return
+        status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+        if status != 200:
+            # Qt may already be reporting a protocol error during readyRead.
+            if reply.isFinished():
+                self._fail(_failure(status))
+            else:
+                reply.readAll()
+            return
+        final = reply.isFinished()
+        previous = self.stream.text
+        try:
+            self.stream.feed(bytes(reply.readAll()), final)
+        except ChatError as exc:
+            self._fail(str(exc))
+            return
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+            self._fail('没有读懂模型的回复，请检查接口设置。')
+            return
+        if self.stream.complete:
+            text = self.stream.text
+            self.cancel()
+            self.answered.emit(text)
+        elif final:
+            self._fail('连接中断，未收到完整回复。')
+        elif self.stream.text != previous:
+            self.partial.emit(self.stream.text)
+
+    def _fail(self, message):
+        self.cancel()
+        self.failed.emit(message)
+
+    def cancel(self):
+        self.timer.stop()
+        reply, self.reply, self.stream = self.reply, None, None
+        if reply is not None:
+            if reply.isRunning():
+                reply.abort()
+            reply.deleteLater()
