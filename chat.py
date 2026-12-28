@@ -8,7 +8,7 @@ from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPo
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 
-from chat_api import ChatClient, ChatError, MAX_INPUT, selected_base
+from chat_api import ChatClient, ChatError, MAX_INPUT, chat_profile
 
 HISTORY = 6
 INK = '#24344e'
@@ -170,6 +170,7 @@ class ChatPanel(QWidget):
         self.client.partial.connect(self.update_reply)
         self.client.answered.connect(self.finish)
         self.client.failed.connect(self.error)
+        self.client.requested.connect(self.show_request)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 7, 15, 19)
         layout.setSpacing(7)
@@ -181,7 +182,6 @@ class ChatPanel(QWidget):
         header.addWidget(avatar)
         header.addWidget(QLabel('小铆', objectName='title'))
         self.status = QLabel(objectName='status')
-        self.status.setToolTip('发送当前消息和最近六轮对话。请勿输入密码或敏感信息。')
         self.idle_status = 'AI 对话'
         header.addWidget(self.status, 1)
         self.clear_button = QPushButton('清空')
@@ -249,11 +249,30 @@ class ChatPanel(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self.pending is None:
+            self.show_profile()
+
+    def show_profile(self):
         try:
-            base, _ = selected_base(self.client.settings)
-            self.idle_status = 'AI 对话 · 未加密' if base.lower().startswith('http://') else 'AI 对话'
-        except ChatError:
+            base, _, skill = chat_profile(self.client.settings)
+        except ChatError as exc:
             self.idle_status = '请检查聊天设置'
+            self.status.setToolTip(str(exc))
+            self.refresh()
+            return
+        self.show_request(base.lower().startswith('http://'), skill.version if skill else '',
+                          skill.size if skill else 0, submitted=False)
+
+    def show_request(self, unencrypted, version, size, submitted=True):
+        self.idle_status = f'Skill {version}' if version else 'AI 对话'
+        detail = '发送当前消息和最近六轮对话。请勿输入密码或敏感信息。'
+        if version:
+            state = '本次请求已附带' if submitted else '已载入，发送消息时将附带'
+            detail = f'{state}完整 SKILL.md（{version}，{size:,} 字节）。\n' + detail
+        if unencrypted:
+            self.idle_status += ' · 未加密'
+            detail += '\n当前连接使用 HTTP，传输内容未加密。'
+        self.status.setToolTip(detail)
         self.refresh()
 
     def panel_image(self):
@@ -377,7 +396,7 @@ class ChatPanel(QWidget):
         draft, self.pending = self.pending, None
         self.input.setPlainText(draft)
         self.input.moveCursor(QTextCursor.End)
-        self.refresh()
+        self.show_profile()
         self.input.setFocus()
 
     def clear(self):
@@ -391,5 +410,5 @@ class ChatPanel(QWidget):
         self.notice.hide()
         self.input.clear()
         self.input.document().clearUndoRedoStacks()
-        self.refresh()
+        self.show_profile()
         self.input.setFocus()

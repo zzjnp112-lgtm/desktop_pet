@@ -5,6 +5,8 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
+from typing import Optional
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
@@ -18,8 +20,15 @@ PERSONA = (
     '需要解释时可以展开。用纯文本。你只能看到本对话发来的文字，'
     '看不到桌面，不能执行命令、操作电脑或访问文件。'
 )
+SKILL_CONTEXT = (
+    '现在开始一对一的 AI 角色对话。直接扮演下方 Skill 指定的角色，'
+    '遵循其运行规则、关系记忆和更正记录，无需用户再次点名。'
+    '只输出对话正文，多条短消息用换行分隔。这里仅能文字聊天，'
+    '不能看到桌面、读取其他聊天、执行命令或联系他人。'
+)
 MAX_INPUT = 2000
 MAX_STYLE = 4096
+MAX_SKILL_BYTES = 256 * 1024
 MAX_RESPONSE = 1024 * 1024
 TIMEOUT_MS = 60000
 
@@ -29,10 +38,18 @@ class ChatError(Exception):
 
 
 @dataclass(frozen=True)
+class Skill:
+    text: str = field(repr=False)
+    version: str
+    size: int
+
+
+@dataclass(frozen=True)
 class Connection:
     base: str
     model: str
     key: str = field(repr=False)
+    skill: Optional[Skill] = None
 
 
 def _check_url(base, pinned):
@@ -55,7 +72,7 @@ def _check_url(base, pinned):
     raise ChatError('请使用 HTTPS 模型地址。')
 
 
-def _codex(base):
+def _codex(base, skill):
     """Use only API-key mode, and only with the same endpoint explicitly selected locally."""
     try:
         import tomllib
@@ -79,16 +96,43 @@ def _codex(base):
     auth = json.loads((root / 'auth.json').read_text(encoding='utf-8'))
     if not auth.get('OPENAI_API_KEY'):
         raise ChatError('请使用 Codex 的 API 密钥模式，或单独设置 OPENAI_API_KEY。')
-    return Connection(base, config.get('model', DEFAULT_MODEL), auth['OPENAI_API_KEY'])
+    return Connection(base, config.get('model', DEFAULT_MODEL), auth['OPENAI_API_KEY'], skill)
 
 
-def selected_base(settings):
-    """Resolve the destination for the UI without opening a credential file."""
+def _load_skill(directory):
+    """Load the combined entrypoint only. Never enumerate the skill's data directory."""
+    if not isinstance(directory, str) or not Path(directory).is_absolute():
+        raise ChatError('请将 chat.json 里的 skill_dir 设为 Skill 目录的绝对路径。')
+    root = Path(directory)
+    try:
+        manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+        if manifest['entrypoints']['default'] != 'SKILL.md':
+            raise ChatError('当前仅支持以 SKILL.md 为默认入口的 Skill。')
+        metadata = json.loads((root / 'meta.json').read_text(encoding='utf-8'))
+        version = metadata['version']
+        if not isinstance(version, str) or not re.fullmatch(r'v[0-9]{1,6}', version):
+            raise ChatError('请检查 Skill 的 meta.json 中的版本号。')
+        with (root / 'SKILL.md').open('rb') as file:
+            raw = file.read(MAX_SKILL_BYTES + 1)
+        if len(raw) > MAX_SKILL_BYTES:
+            raise ChatError('SKILL.md 超过 256 KiB，已停止发送。')
+        text = raw.decode('utf-8')
+        if not text.strip():
+            raise ChatError('SKILL.md 为空，已停止发送。')
+        return Skill(text, version, len(raw))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise ChatError('无法载入完整 Skill，请检查目录、清单和 SKILL.md。') from None
+
+
+def chat_profile(settings):
+    """Read the model destination and its optional skill together, without credentials."""
     try:
         if settings.exists():
             selection = json.loads(settings.read_text(encoding='utf-8'))
-            return selection['codex_base_url'].rstrip('/'), True
-        return os.environ.get('OPENAI_BASE_URL', DEFAULT_API).rstrip('/'), False
+            base = selection['codex_base_url'].rstrip('/')
+            skill = _load_skill(selection['skill_dir']) if 'skill_dir' in selection else None
+            return base, True, skill
+        return os.environ.get('OPENAI_BASE_URL', DEFAULT_API).rstrip('/'), False, None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ChatError('无法读取 chat.json，请检查聊天设置。') from None
 
@@ -96,10 +140,10 @@ def selected_base(settings):
 def connection(settings):
     """An absent local selection uses the standard API environment, never implicit Codex auth."""
     try:
-        base, pinned = selected_base(settings)
+        base, pinned, skill = chat_profile(settings)
         _check_url(base, pinned)
         if pinned:
-            result = _codex(base)
+            result = _codex(base, skill)
         else:
             if not os.environ.get('OPENAI_API_KEY'):
                 raise ChatError('还没接入模型。请按 README 配置 OPENAI_API_KEY。')
@@ -114,8 +158,10 @@ def connection(settings):
         raise ChatError('读取聊天设置失败，请检查模型配置和文件权限。') from None
 
 
-def chat_instructions(settings):
-    """Read the optional local style on each turn. Its contents go to the model."""
+def chat_instructions(settings, skill):
+    """The full role replaces the default persona and the optional short style."""
+    if skill is not None:
+        return f'{SKILL_CONTEXT}\n\n{skill.text}'
     try:
         with settings.with_name('skill.md').open(encoding='utf-8-sig') as file:
             style = file.read(MAX_STYLE + 1)
@@ -221,6 +267,7 @@ class ChatClient(QObject):
     partial = Signal(str)
     answered = Signal(str)
     failed = Signal(str)
+    requested = Signal(bool, str, int)
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -238,7 +285,7 @@ class ChatClient(QObject):
             return
         try:
             api = connection(self.settings)
-            instructions = chat_instructions(self.settings)
+            instructions = chat_instructions(self.settings, api.skill)
         except ChatError as exc:
             self.failed.emit(str(exc))
             return
@@ -261,6 +308,8 @@ class ChatClient(QObject):
         reply.readyRead.connect(self._read)
         reply.finished.connect(self._read)
         self.timer.start(TIMEOUT_MS)
+        self.requested.emit(api.base.lower().startswith('http://'),
+                            api.skill.version if api.skill else '', api.skill.size if api.skill else 0)
 
     def _read(self):
         reply = self.sender()
