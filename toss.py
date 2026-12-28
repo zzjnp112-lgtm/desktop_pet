@@ -12,6 +12,7 @@ from placement import place
 SAMPLE_MS = 100
 RECENT_MS = 45
 STEP_MS = 8
+FIRST_CONTACT = 0.76
 
 
 class Flick:
@@ -89,6 +90,8 @@ class Flight:
         # Compress very high DPI flicks instead of letting them cross a screen in one tick.
         excess = max(0.0, speed - 2400)
         launch = min(speed, 2400) + 1500 * excess / (1500 + excess)
+        self.strong = launch >= 1200
+        self.turns = 2 if launch >= 2050 else 1
         self.duration_ms = round(300 + launch / 5)
         distance = velocity * (launch / speed * self.duration_ms / 2000)
         self._floor_hits = set()
@@ -179,7 +182,7 @@ class Flight:
     def _add_arc(self):
         steps = len(self._path) - 1
         # Give the landing 32 ms of ground contact before the small rebound.
-        contact = round(steps * 0.76)
+        contact = round(steps * FIRST_CONTACT)
         heights = []
         for i, point in enumerate(self._path):
             if i in self._floor_hits:
@@ -213,3 +216,8 @@ class Flight:
         a, b = self._path[i], self._path[i + 1]
         point = a + (b - a) * (t - i)
         return point if self._fits(point) else a
+
+    def roll_frame(self, elapsed_ms: int, frames: int) -> int:
+        """Finish whole turns by the first ground contact, even after a dropped frame."""
+        phase = min(1.0, max(0, elapsed_ms) / (self.duration_ms * FIRST_CONTACT))
+        return round(phase * self.turns * frames) % frames

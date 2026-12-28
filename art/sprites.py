@@ -41,7 +41,7 @@ class Layer:
                     self.box(x + i, y + j, 1, 1, colors[char])
 
 
-def helmet(im, dx, dy, gaze, expression, light, bend):
+def helmet(im, dx, dy, gaze, expression, light, bend, look):
     h = Layer(im, dx, dy)
     # The flexible stem trails the motion of the chassis.
     h.bevel(25, 9, 9, 6, 2, INK)
@@ -93,21 +93,37 @@ def helmet(im, dx, dy, gaze, expression, light, bend):
         elif expression == 'happy':
             face.stamp(eye - 1, 24, ['..mm..','.mggm.','mm..mm','m....m'],
                        {'m': MINT, 'g': GLEAM})
+        elif expression == 'content':
+            face.stamp(eye - 1, 25, ['m....m','gm..mg','.mmmm.'], {'g': GLEAM, 'm': MINT})
+        elif expression == 'angry':
+            pixels = ['rr.....','.rra...','..raarr','..aaaa.','..aaa..']
+            if eye == 37:
+                pixels = [row[::-1] for row in pixels]
+            face.stamp(eye - 1, 22, pixels, {'r': CORAL, 'a': LEMON})
+        elif expression == 'dizzy':
+            face.stamp(eye - 2, 21, ['..mmmm..','.mm..mm.', 'mm....mm', 'm..mm..m',
+                                     'm.m.mm.m','m.mm...m','mm.mmmm.','.m......'],
+                       {'m': MINT})
         elif expression == 'o':
             face.bevel(eye - 1, 22, 7, 9, 2, MINT)
             face.bevel(eye, 24, 5, 5, 1, DEEP)
             face.box(eye, 23, 2, 2, WHITE)
         else:
-            face.bevel(eye, 22, 5, 9, 2, DARK)
-            face.bevel(eye, 22, 5, 8, 1, MINT)
-            face.box(eye + 1, 22, 3, 2, GLEAM)
-            face.box(eye + 1, 23, 1, 2, WHITE)
+            x, y = eye + look[0], 22 + look[1]
+            face.bevel(x, y, 5, 9, 2, DARK)
+            face.bevel(x, y, 5, 8, 1, MINT)
+            face.box(x + 1, y, 3, 2, GLEAM)
+            face.box(x + 1, y + 1, 1, 2, WHITE)
     if expression != 'sleep':
         face.box(19, 30, 4, 2, PINK)
         face.box(41, 30, 4, 2, PINK)
     if expression == 'o':
         face.bevel(30, 29, 4, 4, 1, MINT)
         face.box(31, 30, 2, 2, GLASS)
+    elif expression == 'angry':
+        face.stamp(29, 30, ['.aaaa.', 'a....a'], {'a': CORAL})
+    elif expression == 'dizzy':
+        face.stamp(29, 30, ['.mm..m', 'm..mm.'], {'m': MINT})
     elif expression == 'happy':
         face.stamp(29, 29, ['m....m','mmmmmm','.mmmm.','..mm..'], {'m': MINT})
     elif expression == 'sleep':
@@ -202,17 +218,44 @@ def effects(im, sparkle, dust, snore, wind):
             e.box(x + 1, y, width - 1, 1, GLEAM)
 
 
-def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True,
+def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True, look=(0, 0),
           feet=((0, 0), (0, 0)), hands=((0, 0), (0, 0)), arms=('down', 'down'),
-          sparkle=None, dust=0, snore=None, wind=None):
+          sparkle=None, dust=0, snore=None, wind=None, stars=None,
+          steam=None, turn=0, back=False):
     im = Image.new('RGBA', (SIZE, SIZE))
     for x, (step, lift) in zip((17, 33), feet):
         foot(im, x + step, 51 + lift, lift < 0)
     torso(im, 0, bob, lit)
-    helmet(im, gaze, bob + nod, gaze, face, lit, bend)
+    helmet(im, gaze, bob + nod, gaze, face, lit, bend, look)
+    if back:
+        rear = Layer(im, gaze * 2, bob + nod)
+        rear.bevel(14, 16, 36, 21, 4, SHELL)
+        rear.bevel(21, 22, 22, 12, 2, SHADE)
+        rear.bevel(21, 21, 22, 12, 2, PALE)
+        rear.bevel(22, 22, 20, 10, 2, WHITE)
+        for x in range(26, 40, 3):
+            rear.box(x, 25, 2, 4, STEEL)
+        for x in (17, 45):
+            rear.box(x, 26, 2, 2, STEEL)
+        rear.bevel(26, 42 - nod, 12, 8, 2, STEEL)
+        rear.box(28, 44 - nod, 8, 4, RIM)
+        rear.box(29, 45 - nod, 3, 2, CORAL)
     for x, side, pose, (sx, sy) in zip((22, 42), (-1, 1), arms, hands):
         arm(im, x + sx, 42 + bob + sy, side, pose)
+    if turn:
+        im = im.rotate(-turn, resample=Image.NEAREST)
     effects(im, sparkle, dust, snore, wind)
+    e = Layer(im)
+    if stars is not None:
+        orbit = [(8, 10), (12, 6), (20, 4), (34, 3), (45, 5), (50, 8),
+                 (48, 12), (41, 14), (29, 15), (17, 13)]
+        for step in (stars, stars + 5):
+            x, y = orbit[step % len(orbit)]
+            e.stamp(x, y, ['...#...', '..#g#..','##gyg##','#gywyg#','.#gyg#.',
+                           '.#g#g#.','.#...#.'], {'#': RUST, 'g': GOLD, 'y': LEMON, 'w': WHITE})
+    if steam is not None:
+        e.stamp(*steam, ['..r..r..','..r..r..','rrr..rrr','........',
+                         'rrr..rrr','..r..r..','..r..r..'], {'r': ROSE})
     return im
 
 
@@ -264,17 +307,44 @@ def poses():
         (620, dict(face='sleep', bob=2, nod=1, lit=False, snore=(51, 6))),
         (620, dict(face='sleep', bob=2, nod=2, bend=1, lit=False, snore=(54, 3))),
     ]
-    airborne = dict(face='o', gaze=2, arms=('wide', 'out'))
     yield 'fly', [
-        (85, dict(**airborne, feet=((-4, -3), (1, 1)), bend=-5, wind=0,
-                  hands=((-4, 0), (4, -2)))),
-        (85, dict(**airborne, bob=-1, feet=((-5, -4), (0, -1)), bend=-6, wind=2,
-                  hands=((-4, -2), (4, -3)))),
-        (85, dict(**airborne, feet=((-3, -1), (-3, -4)), bend=-4, wind=3,
-                  hands=((-3, -1), (4, 0)))),
-        (85, dict(**airborne, bob=1, feet=((-3, 0), (-2, -2)), bend=-3, wind=1,
-                  hands=((-4, 1), (4, -1)))),
-    ]
+        (32, dict(face='o', arms=('up', 'up'), nod=2, bend=-3, turn=i * 22.5,
+                  hands=((-1, 2), (1, 1)), feet=((-2, -5), (1, -3)), wind=i % 4))
+        for i in range(16)]
+    yield 'pat', [
+        (90, dict(face='blink', nod=2)),
+        (155, dict(face='content', nod=2, bob=2, sparkle=(43, 8))),
+        (170, dict(face='happy', nod=1, bob=1, sparkle=(45, 6), bend=2)),
+        (210, dict(face='content', nod=2, sparkle=(48, 4), bend=1)),
+        (200, dict(face='happy', nod=1, sparkle=(49, 2), bend=-1)),
+        (240, dict(face='content', nod=2, sparkle=(49, 0))),
+        (320, dict(face='happy', nod=1))]
+    yield 'grump', [
+        (ms, dict(face='angry', gaze=x, bend=-x, bob=1, steam=(45 + x, y),
+                  arms=('wide', 'wide'), hands=((0, 0), (0, -1))))
+        for ms, x, y in [(120, 0, 7), (95, -2, 4), (110, 2, 5), (105, -2, 4),
+                         (130, 1, 5), (330, 0, 3), (390, 0, 5)]]
+    yield 'dizzy', [
+        (105, dict(face='dizzy', bob=2, nod=3, gaze=x, bend=-x, stars=i,
+                   arms=('wide', 'wide'), hands=((0, x), (0, -x))))
+        for i, x in enumerate((0, 1, 2, 2, 1, 0, -1, -2, -2, -1))]
+    yield 'sulk', [
+        (170, dict(face='angry', gaze=2, steam=(12, 6))),
+        (100, dict(face='blink', gaze=2, nod=2, bend=-2)),
+        (510, dict(back=True, bob=1, nod=2, bend=1, steam=(9, 6))),
+        (440, dict(back=True, bob=2, nod=2, steam=(9, 4))),
+        (540, dict(back=True, nod=3, bend=-1)),
+        (440, dict(back=True, bob=2, nod=2)),
+        (520, dict(back=True, nod=3, bend=1)),
+        (140, dict(face='blink', gaze=-2, nod=2)),
+        (300, dict(gaze=-1))]
+    yield 'wake', [
+        (100, dict(face='sleep', nod=3, bob=2)),
+        (145, dict(face='o', bob=-1, arms=('wide', 'wide'), bend=-2)),
+        (150, dict(face='o', nod=1, bend=2)),
+        (175, dict(face='blink', arms=('up', 'down'), hands=((4, -4), (0, 0)))),
+        (160, dict(face='blink', arms=('up', 'down'), hands=((3, -3), (0, 0)))),
+        (360, dict(face='happy', nod=1))]
 
 
 def build():
@@ -283,9 +353,24 @@ def build():
     manifest = {'size': SIZE, 'floor': FLOOR, 'clips': {}}
     for j, (name, row) in enumerate(rows):
         manifest['clips'][name] = {'row': j, 'ms': [ms for ms, _ in row]}
+        if name in ('idle', 'walk'):
+            manifest['clips'][name]['eyes'] = [
+                None if p.get('face') == 'blink' else
+                [17 + 2 * p.get('gaze', 0), 20 + p.get('bob', 0) + p.get('nod', 0),
+                 p.get('gaze', 0)]
+                for _, p in row]
         for i, (_, args) in enumerate(row):
             sheet.paste(frame(**args), (SIZE * i, SIZE * j))
     sheet.save(ROOT / 'assets/robot.png', optimize=True)
+    # Only the opaque interior of the visor changes with the pointer.
+    eyes = Image.new('RGBA', (30 * 7, 14 * 5 * 2))
+    for gaze in (0, 1):
+        left = 17 + 2 * gaze
+        for x in range(-3, 4):
+            for y in range(-2, 3):
+                patch = frame(gaze=gaze, look=(x, y)).crop((left, 20, left + 30, 34))
+                eyes.paste(patch, ((x + 3) * 30, (5 * gaze + y + 2) * 14))
+    eyes.save(ROOT / 'assets/eyes.png', optimize=True)
     frame().resize((192, 192), Image.NEAREST).save(ROOT / 'assets/icon.png', optimize=True)
     (ROOT / 'assets/clips.json').write_text(json.dumps(manifest, indent=2) + '\n')
 

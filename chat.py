@@ -166,6 +166,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 
 class ChatPanel(QWidget):
     dismissed = Signal()
+    role_changed = Signal()
 
     def __init__(self, robot, settings):
         super().__init__(robot, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -280,6 +281,7 @@ class ChatPanel(QWidget):
         self.role = role
         self.prefs.setValue('chatRole', role.value)
         self.prefs.sync()
+        self.role_changed.emit()
         self.reset_view()
         for question, answer in self.history:
             self._append(question, True)

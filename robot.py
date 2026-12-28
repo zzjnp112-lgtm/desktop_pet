@@ -5,12 +5,15 @@ import random
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QIcon, QPainter, QPixmap, QRegion
+from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QSettings, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor, QIcon, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
+from chat_api import ChatError, Role, chat_profile
+from emotions import Mood, Reactions, gaze_at
 from placement import corner, fit, place, work_areas
+from reaction_bubble import ReactionBubble
 from toss import Flick, Flight
 
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -27,6 +30,10 @@ class Atlas:
         self.sheet = QPixmap(str(ASSETS / 'robot.png'))
         if self.sheet.isNull():
             raise RuntimeError('无法打开 assets/robot.png，请保留完整的桌宠文件夹。')
+        patches = QPixmap(str(ASSETS / 'eyes.png'))
+        if patches.isNull():
+            raise RuntimeError('无法打开 assets/eyes.png，请保留完整的桌宠文件夹。')
+        self.eyes = patches, QPixmap.fromImage(patches.toImage().mirrored(True, False))
         self.cache = {}
 
     def sprite(self, name, index, scale, left):
@@ -52,6 +59,7 @@ class Robot(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.prefs = prefs
         self.atlas = Atlas()
@@ -62,6 +70,18 @@ class Robot(QWidget):
         self.chat_enabled = prefs.value('showChat', False, type=bool)
         self.chat = None
         self.through = False
+        self.reactions = Reactions()
+        self.mood = Mood.CALM
+        self.bubble = ReactionBubble(self)
+        self.after_land = None
+        self.look = (0, 0)
+        self.eyes_clock = QTimer(self)
+        self.eyes_clock.setSingleShot(True)
+        self.eyes_clock.timeout.connect(self.follow_pointer)
+        self.chat_toggle = QTimer(self)
+        self.chat_toggle.setSingleShot(True)
+        self.chat_toggle.timeout.connect(self.double_tap)
+        self.double_press = False
         self.areas = work_areas()
         self.setFixedSize(self.side, self.side)
         saved = prefs.value('anchor')
@@ -114,6 +134,8 @@ class Robot(QWidget):
         if areas:
             changed = areas != self.areas
             self.areas = areas
+            if changed:
+                self.bubble.conceal()
             if self.flight is not None:
                 if changed:
                     self.catch()
@@ -136,6 +158,15 @@ class Robot(QWidget):
         self.prefs.sync()
 
     def play(self, name, loops=1):
+        self.clock.stop()
+        if name != 'land':
+            self.after_land = None
+        if name != 'idle':
+            self.bubble.conceal()
+        if name not in ('idle', 'walk'):
+            self.reactions.reset_stroke()
+        self.mood = next((m for m in Mood if m.clip == name), Mood.CALM)
+        self.tray.setToolTip('小铆 · ' + self.mood.label)
         self.clip, self.index, self.remaining = name, 0, loops
         if name == 'idle':
             self.remaining = random.randint(3, 5)
@@ -144,13 +175,37 @@ class Robot(QWidget):
     def render_frame(self):
         self.image, region = self.atlas.sprite(self.clip, self.index, self.scale, self.left)
         self.setMask(region)
+        self.follow_pointer()
         self.update()
-        if self.isVisible() and not self.menu.isVisible() and (self.press is None or self.clip == 'lift'):
+        if (self.isVisible() and not self.menu.isVisible() and self.flight is None and
+                (self.press is None or self.clip == 'lift')):
             self.clock.start(self.atlas.clips[self.clip]['ms'][self.index])
+
+    def follow_pointer(self):
+        self.eyes_clock.stop()
+        if (not self.isVisible() or self.through or self.menu.isVisible() or self.press is not None
+                or self.clip not in ('idle', 'walk')):
+            target = None
+        else:
+            target = gaze_at(QCursor.pos(), self.pos(), self.scale)
+            self.eyes_clock.start(65 if target is not None else 210)
+        look = target or (0, 0)
+        if look != self.look:
+            self.look = look
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self.image)
+        eyes = self.atlas.clips[self.clip].get('eyes')
+        if self.look != (0, 0) and eyes and eyes[self.index]:
+            x, y, gaze = eyes[self.index]
+            if self.left:
+                x = self.atlas.size - x - 30
+            dx, dy = self.look
+            source = QRect((3 + dx) * 30, (5 * gaze + 2 + dy) * 14, 30, 14)
+            target = QRect(x * self.scale, y * self.scale, 30 * self.scale, 14 * self.scale)
+            painter.drawPixmap(target, self.atlas.eyes[self.left], source)
         painter.end()
 
     def advance(self):
@@ -165,7 +220,9 @@ class Robot(QWidget):
             self.index = 0
             self.remaining -= 1
             if self.remaining <= 0 and self.clip not in ('lift', 'fly') and not self.forced_nap:
-                if self.clip != 'idle':
+                if self.clip == 'land' and self.after_land is not None:
+                    self.react(self.after_land)
+                elif self.clip != 'idle':
                     self.play('idle')
                 elif self.chat_enabled:
                     self.play('idle')
@@ -195,6 +252,28 @@ class Robot(QWidget):
         self.forced_nap = False
         self.play('wave')
 
+    def uses_skill(self):
+        if self.chat is not None:
+            return self.chat.role is Role.SKILL
+        if self.prefs.value('chatRole', Role.SKILL.value) != Role.SKILL.value:
+            return False
+        try:
+            return chat_profile(Path(self.prefs.fileName()).with_name('chat.json'))[2] is not None
+        except ChatError:
+            return False
+
+    def react(self, mood):
+        self.forced_nap = False
+        self.play(mood.clip, 2 if mood is Mood.DIZZY else 1)
+        if (self.bubble_action.isChecked() and self.isVisible() and not self.through
+                and not self.menu.isVisible()):
+            avoid = self.chat.geometry() if self.chat and self.chat.isVisible() else QRect()
+            self.bubble.pop(mood, self.reactions.line(mood, self.uses_skill()), self.area, avoid)
+
+    def double_tap(self):
+        self.reactions.taps = 0
+        self.set_chat(not self.chat_enabled)
+
     def toggle_nap(self):
         if self.clip == 'sleep':
             self.greet()
@@ -206,8 +285,13 @@ class Robot(QWidget):
         if event.button() == Qt.RightButton and self.press is None:
             self.menu.popup(event.globalPosition().toPoint())
         elif event.button() == Qt.LeftButton:
+            self.chat_toggle.stop()
+            self.bubble.conceal()
+            self.reactions.reset_stroke()
             self.catch()
             self.clock.stop()
+            self.eyes_clock.stop()
+            self.double_press = False
             self.press = event.globalPosition().toPoint()
             self.flick = Flick(self.pointer_time(event), self.press)
             self.grip = self.press - self.pos()
@@ -215,7 +299,11 @@ class Robot(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self.set_chat(not self.chat_enabled)
+            if not self.reactions.taps:
+                self.double_tap()
+                return
+            self.mousePressEvent(event)
+            self.double_press = True
         else:
             super().mouseDoubleClickEvent(event)
 
@@ -224,8 +312,20 @@ class Robot(QWidget):
         """Use the input timestamp even if Qt delivered several events together."""
         return event.timestamp() or round(monotonic() * 1000)
 
+    def leaveEvent(self, event):
+        self.reactions.reset_stroke()
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event):
         if self.press is None:
+            if self.through or self.clip not in ('idle', 'walk') or self.menu.isVisible():
+                return
+            x, y = event.position().toTuple()
+            if not (9 <= x / self.scale <= 55 and 9 <= y / self.scale < 23):
+                self.reactions.reset_stroke()
+            elif self.reactions.stroke(self.pointer_time(event), x / self.scale):
+                self.reactions.taps = 0
+                self.react(Mood.CONTENT)
             return
         pointer = event.globalPosition().toPoint()
         self.flick.record(self.pointer_time(event), pointer)
@@ -233,6 +333,7 @@ class Robot(QWidget):
             if (pointer - self.press).manhattanLength() < QApplication.startDragDistance():
                 return
             self.forced_nap = False
+            self.reactions.taps = 0
             self.play('lift')
             self.sync_chat()
         self.move(pointer - self.grip)
@@ -247,8 +348,18 @@ class Robot(QWidget):
         self.press = self.flick = None
         self.setCursor(Qt.OpenHandCursor)
         if not dragged:
-            self.greet()
+            mood = self.reactions.tap(self.pointer_time(event), self.grip.y() < 23 * self.scale,
+                                      self.clip == 'sleep')
+            if self.double_press and self.reactions.taps < 3:
+                # A third tap turns the gesture into a protest instead of opening chat.
+                self.chat_toggle.start(250)
+                self.greet()
+            elif mood is Mood.HAPPY:
+                self.greet()
+            else:
+                self.react(mood)
             return
+        self.reactions.taps = 0
         self.forced_nap = False
         release = pointer - self.grip
         if velocity is None:
@@ -268,14 +379,17 @@ class Robot(QWidget):
             self.land(self.flight.landing)
             return
         point = self.flight.position(elapsed)
-        dx = point.x() - self.x()
-        if dx and self.left != (dx < 0):
-            self.left = dx < 0
+        index = self.flight.roll_frame(elapsed, len(self.atlas.clips['fly']['ms']))
+        if index != self.index:
+            self.index = index
             self.render_frame()
         self.move(point)
 
-    def land(self, position, pointer=None):
+    def land(self, position, pointer=None, interrupted=False):
         self.motion.stop()
+        self.after_land = None
+        if self.flight is not None and not interrupted:
+            self.after_land = self.reactions.landing(round(monotonic() * 1000), self.flight.strong)
         self.flight = None
         self.anchor, self.area = place(position, self.side, self.areas, pointer)
         self.move(self.anchor)
@@ -286,9 +400,10 @@ class Robot(QWidget):
     def catch(self):
         """Cancel the flight at the visible position before another action takes over."""
         if self.flight is not None:
-            self.land(self.pos())
+            self.land(self.pos(), interrupted=True)
 
     def change_size(self, scale):
+        self.bubble.conceal()
         self.catch()
         # Keep the foot line and the horizontal centre still when resizing.
         offset = QPoint(self.atlas.size // 2, self.atlas.floor) * (self.scale - scale)
@@ -315,15 +430,24 @@ class Robot(QWidget):
     def set_through(self, enabled):
         """Update the native input flag without withdrawing a visible X11 window."""
         if self.through != enabled:
+            self.cancel_interaction()
             self.through = enabled
             self.pass_action.setChecked(enabled)
             if self.windowHandle() is not None:
                 self.windowHandle().setFlag(Qt.WindowTransparentForInput, enabled)
             if enabled and self.chat_enabled:
                 self.set_chat(False)
+            self.follow_pointer()
+
+    def cancel_interaction(self):
+        self.chat_toggle.stop()
+        self.reactions.taps = 0
+        self.reactions.reset_stroke()
+        self.bubble.conceal()
 
     def set_chat(self, enabled):
         """Remember explicit toggles. Hiding during a drag keeps the draft and preference."""
+        self.cancel_interaction()
         self.chat_enabled = enabled
         self.chat_action.setChecked(enabled)
         if enabled:
@@ -349,6 +473,7 @@ class Robot(QWidget):
             settings = Path(self.prefs.fileName()).with_name('chat.json')
             self.chat = ChatPanel(self, settings)
             self.chat.dismissed.connect(lambda: self.set_chat(False))
+            self.chat.role_changed.connect(self.bubble.conceal)
         self.chat.locate(self.geometry(), self.area)
         self.chat.show()
 
@@ -359,6 +484,7 @@ class Robot(QWidget):
 
     def summon(self):
         """Restore both visibility and input, including when no tray is available."""
+        self.cancel_interaction()
         self.catch()
         self.press = self.flick = None
         self.setCursor(Qt.OpenHandCursor)
@@ -392,6 +518,8 @@ class Robot(QWidget):
         self.sync_chat()
 
     def hideEvent(self, event):
+        self.cancel_interaction()
+        self.eyes_clock.stop()
         if self.chat is not None:
             self.chat.conceal()
         self.catch()
@@ -432,6 +560,10 @@ class Robot(QWidget):
         self.pass_action = self.menu.addAction('鼠标穿透')
         self.pass_action.setCheckable(True)
         self.pass_action.triggered.connect(self.set_through)
+        self.bubble_action = self.menu.addAction('互动气泡')
+        self.bubble_action.setCheckable(True)
+        self.bubble_action.setChecked(self.prefs.value('reactionBubbles', True, type=bool))
+        self.bubble_action.triggered.connect(self.set_bubbles)
         sizes = self.menu.addMenu('调整大小')
         group = QActionGroup(sizes)
         for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):
@@ -455,8 +587,17 @@ class Robot(QWidget):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.summon()
 
+    def set_bubbles(self, enabled):
+        self.bubble_action.setChecked(enabled)
+        self.prefs.setValue('reactionBubbles', enabled)
+        self.prefs.sync()
+        if not enabled:
+            self.bubble.conceal()
+
     def prepare_menu(self):
+        self.cancel_interaction()
         self.catch()
+        self.eyes_clock.stop()
         self.clock.stop()
         self.sleep_action.setText('叫醒小铆' if self.clip == 'sleep' else '打个盹')
         self.visibility_action.setText('隐藏小铆' if self.isVisible() else '显示小铆')

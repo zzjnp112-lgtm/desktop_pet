@@ -27,7 +27,7 @@ def render():
         frames.append(image)
         times.append(round(delay / 10) * 10)
 
-    for dx in (72, 72, -116):
+    for dx in (72, 72, -130):
         grab = round(origin.x() / 4) + (21 if dx < 0 else 43)
         previous = mouse
         for i in range(1, 9):
@@ -42,13 +42,15 @@ def render():
             show('lift', 0, release, 20, True)
         velocity = gesture.release(100, release)
         flight = Flight(release, velocity, 256, [screen])
-        for t in range(0, flight.duration_ms, 30):
-            show('fly', (t // 85) % 4, flight.position(t), 30)
+        for t in range(0, flight.duration_ms, 20):
+            index = flight.roll_frame(t, len(data['clips']['fly']['ms']))
+            show('fly', index, flight.position(t), 20)
         origin = flight.landing
         for index, ms in enumerate(data['clips']['land']['ms']):
             show('land', index, origin, ms)
-    for index, ms in enumerate(data['clips']['wave']['ms']):
-        show('wave', index, origin, ms)
+        for pose in (('dizzy', 'dizzy') if flight.strong else ('wave',)):
+            for index, ms in enumerate(data['clips'][pose]['ms']):
+                show(pose, index, origin, ms)
     save_gif(ROOT / 'preview/抛掷.gif', frames, times)
 
 

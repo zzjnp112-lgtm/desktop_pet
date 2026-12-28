@@ -214,13 +214,19 @@ class ThrowInteraction(unittest.TestCase):
         self.assertFalse(pet.auto_walk)
         for _ in pet.atlas.clips['land']['ms']:
             pet.advance()
+        self.assertEqual(pet.clip, 'dizzy')
+        for _ in range(2 * len(pet.atlas.clips['dizzy']['ms'])):
+            pet.advance()
         self.assertEqual(pet.clip, 'idle')
+        self.assertEqual(pet.pos(), landing)
 
     def test_pause_places_exactly_at_release(self):
         self.drag(pause=110)
         self.assertEqual(self.pet.anchor, QPoint(510, 600))
         self.assertEqual(self.pet.clip, 'land')
         self.assertFalse(self.pet.motion.isActive())
+        self.assertIsNone(self.pet.after_land)
+        self.assertFalse(self.pet.reactions.throws)
 
     def test_catch_with_another_press_then_drag_again(self):
         self.drag()
