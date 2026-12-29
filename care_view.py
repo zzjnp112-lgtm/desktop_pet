@@ -287,6 +287,12 @@ class CareSettings(QDialog):
         layout.addLayout(bottom)
         self.setMinimumWidth(404)
 
+    def done(self, result):
+        super().done(result)
+        # Bare X11 can leave Qt waiting for a window manager to acknowledge unmapping.
+        if QGuiApplication.platformName() == 'xcb':
+            self.destroy()
+
     def load(self, cfg):
         for key, control in self.fields.items():
             value = getattr(cfg, key)

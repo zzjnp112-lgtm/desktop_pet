@@ -141,7 +141,7 @@ class Companion(QObject):
             self.card.conceal()
         if (not kind or pet.menu.isVisible() or self.card.isVisible() or
                 pet.press is not None or pet.flight is not None or pet.chat_toggle.isActive()
-                or pet.bubble.isVisible() or pet.clip not in ('idle', 'walk')):
+                or pet.bubble.isVisible() or pet.clip not in ('idle', 'walk', 'sleep')):
             return
         if self.offer(kind, now, automatic=True):
             self.schedule.delivered(kind, now)
@@ -156,10 +156,11 @@ class Companion(QObject):
             return False
         skill = pet.uses_skill()
         text = self.lines.pick(kind, skill, short_time(plan.rest_until))
-        if pet.clip in ('walk', 'sleep'):
+        shown = self.card.pop(kind, text, skill, now.strftime('%H:%M'),
+                              plan.routine.rest_minutes, pet.area, automatic)
+        if shown and pet.clip in ('walk', 'sleep'):
             pet.play('idle')
-        return self.card.pop(kind, text, skill, now.strftime('%H:%M'),
-                             plan.routine.rest_minutes, pet.area, automatic)
+        return shown
 
     def act(self):
         card = self.card

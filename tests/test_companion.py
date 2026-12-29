@@ -221,6 +221,35 @@ class CompanionTests(unittest.TestCase):
         self.assertTrue(c.timer.isActive())
         self.send.assert_not_called()
 
+    def test_idle_sleep_does_not_delay_an_overdue_break_or_wake_under_the_pointer(self):
+        self.p.play('sleep', 6)
+        self.plan.remind_later(self.now - timedelta(minutes=10))
+        self.plan.last = self.now.timestamp()
+        self.plan.available = 0
+        self.cursor.return_value = QPoint(565, 400)
+        self.tick()
+        self.assertEqual(self.p.clip, 'sleep')
+        self.assertTrue(self.plan.later_until)
+        self.assertFalse(self.card.isVisible())
+        self.cursor.return_value = QPoint(0, 0)
+        self.tick()
+        self.assertEqual(self.card.kind, Kind.REST)
+        self.assertEqual(self.p.clip, 'idle')
+        self.assertFalse(self.plan.later_until)
+
+    def test_manual_nap_defers_the_return_until_the_user_wakes_the_pet(self):
+        self.plan.rest(self.now, 1)
+        self.p.toggle_nap()
+        self.tick(60)
+        self.assertFalse(self.card.isVisible())
+        self.assertTrue(self.plan.rest_until)
+        self.assertTrue(self.p.forced_nap)
+        self.p.toggle_nap()
+        self.p.play('idle')
+        self.tick()
+        self.assertEqual(self.card.kind, Kind.BACK)
+        self.assertFalse(self.plan.rest_until)
+
     def test_ongoing_or_hidden_reply_is_left_alone(self):
         self.p.set_chat(True)
         chat = self.p.chat
