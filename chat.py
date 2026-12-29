@@ -19,8 +19,16 @@ MINT = '#a9f2dc'
 
 @dataclass
 class Conversation:
-    history: deque = field(default_factory=lambda: deque(maxlen=HISTORY), repr=False)
+    turns: deque = field(default_factory=lambda: deque(maxlen=HISTORY), repr=False)
     draft: str = field(default='', repr=False)
+    topic: str = field(default='', repr=False)
+
+    def exchanges(self):
+        """Keep an accepted opener with its exchange when evicting old turns."""
+        for topic, question, reply in self.turns:
+            if topic:
+                yield None, topic
+            yield question, reply
 
 
 def beside(pet, area):
@@ -115,10 +123,10 @@ class Welcome(QWidget):
         bot.setAlignment(Qt.AlignCenter)
         bot.setPixmap(atlas.sprite('wave', 2, 1, False)[0])
         layout.addWidget(bot)
-        message = QLabel('嗨，今天想聊点什么？')
-        message.setAlignment(Qt.AlignCenter)
-        message.setStyleSheet('font-size: 15px; font-weight: bold')
-        layout.addWidget(message)
+        self.message = QLabel('嗨，今天想聊点什么？')
+        self.message.setAlignment(Qt.AlignCenter)
+        self.message.setStyleSheet('font-size: 15px; font-weight: bold')
+        layout.addWidget(self.message)
         self.bot = bot
 
     def paintEvent(self, event):
@@ -142,6 +150,8 @@ QFrame#roles QPushButton { color: #215752; padding: 0px 6px; font-size: 13px; fo
 QFrame#roles QPushButton:hover { background: #f4fffc; }
 QFrame#roles QPushButton:checked { background: #234860; color: #ffffff; }
 QFrame#roles QPushButton:focus { border: 2px solid #e99d34; }
+QFrame#topic { background: #d7f6ee; border-radius: 7px; }
+QLabel#opener { font-size: 13px; color: #175655; }
 QPushButton { background: transparent; border: 1px solid transparent; border-radius: 5px;
               padding: 3px; font-size: 13px; }
 QPushButton:disabled { color: #557a79; }
@@ -243,6 +253,21 @@ class ChatPanel(QWidget):
         bar.valueChanged.connect(self._scrolled)
         self.scroll.hide()
         layout.addWidget(self.scroll, 1)
+        self.topic_bar = QFrame(objectName='topic')
+        strip = QHBoxLayout(self.topic_bar)
+        strip.setContentsMargins(9, 4, 4, 4)
+        self.opener = QLabel(objectName='opener')
+        self.opener.setTextFormat(Qt.PlainText)
+        self.opener.setWordWrap(True)
+        strip.addWidget(self.opener, 1)
+        self.drop_topic = QPushButton('×')
+        self.drop_topic.setFixedSize(24, 24)
+        self.drop_topic.setAccessibleName('取消回复这个话题')
+        self.drop_topic.setToolTip('取消话题，保留草稿')
+        self.drop_topic.clicked.connect(lambda: self.invite(''))
+        strip.addWidget(self.drop_topic)
+        self.topic_bar.hide()
+        layout.addWidget(self.topic_bar)
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
         self.notice.setStyleSheet('color: #a63728; font-size: 12px')
@@ -265,7 +290,19 @@ class ChatPanel(QWidget):
 
     @property
     def history(self):
-        return self.conversations[self.role].history
+        return [(q, a) for _, q, a in self.conversations[self.role].turns]
+
+    def can_invite(self):
+        return (self.pending is None and not self.input.composing and
+                not self.input.toPlainText() and not self.conversations[self.role].topic)
+
+    def invite(self, text):
+        """Show a local question. Only explicit Send submits it with the user's reply."""
+        if self.pending is not None or (text and not self.can_invite()):
+            return
+        self.conversations[self.role].topic = text
+        self.refresh()
+        self.input.setFocus()
 
     def select_role(self, role):
         if role is self.role:
@@ -283,8 +320,9 @@ class ChatPanel(QWidget):
         self.prefs.sync()
         self.role_changed.emit()
         self.reset_view()
-        for question, answer in self.history:
-            self._append(question, True)
+        for question, answer in self.conversations[role].exchanges():
+            if question is not None:
+                self._append(question, True)
             self._append(answer, False)
         restored = self.conversations[role]
         self.input.setPlainText(restored.draft)
@@ -324,7 +362,8 @@ class ChatPanel(QWidget):
             self.role = Role.SKILL if directory is not None and saved == Role.SKILL.value else Role.XIAOMAO
         selected = self.role is Role.SKILL
         saved_skill = self.conversations[Role.SKILL]
-        show_roles = directory is not None or selected or bool(saved_skill.history or saved_skill.draft)
+        show_roles = directory is not None or selected or bool(
+            saved_skill.turns or saved_skill.draft or saved_skill.topic)
         self.roles.setVisible(show_roles)
         self.title.setVisible(not show_roles)
         self.original_button.setChecked(not selected)
@@ -416,9 +455,15 @@ class ChatPanel(QWidget):
 
     def refresh(self):
         busy = self.pending is not None
+        topic = self.conversations[self.role].topic
+        self.opener.setText(topic)
+        self.topic_bar.setVisible(bool(topic) and not busy)
+        self.welcome.setVisible(not self.bubbles)
+        self.welcome.message.setVisible(not topic)
         draft = self.input.toPlainText().strip()
         self.send_button.setEnabled(busy or bool(draft))
-        self.clear_button.setEnabled(busy or bool(self.bubbles) or bool(draft) or self.notice.isVisible())
+        self.clear_button.setEnabled(busy or bool(self.bubbles) or bool(draft) or bool(topic)
+                                     or self.notice.isVisible())
         self.send_button.setText('停止' if busy else '发送')
         self.input.setReadOnly(busy)
         self.status.setText('回复中…' if busy else self.idle_status)
@@ -468,25 +513,33 @@ class ChatPanel(QWidget):
         self.follow = True
         self.notice.hide()
         self.input.clear()
+        conversation = self.conversations[self.role]
+        if conversation.topic:
+            self._append(conversation.topic, False)
         self._append(text, True)
         self._append('…', False)
         self.refresh()
         self.input.setFocus()
         bar = self.scroll.verticalScrollBar()
         bar.setValue(bar.maximum())
-        self.client.send(self.history, text, self.role)
+        self.client.send(list(conversation.exchanges()), text, self.role, topic=conversation.topic)
 
     def finish(self, text):
         self.update_reply(text)
-        self.history.append((self.pending, text))
+        conversation = self.conversations[self.role]
+        conversation.turns.append((conversation.topic, self.pending, text))
+        conversation.topic = ''
         self.pending = None
-        while len(self.bubbles) > HISTORY * 2:
+        visible = sum(3 if t else 2 for t, _, _ in conversation.turns)
+        while len(self.bubbles) > visible:
             self._remove(self.bubbles.popleft())
         self.refresh()
 
     def error(self, message):
         self._remove(self.bubbles.pop())
         self._remove(self.bubbles.pop())
+        if self.conversations[self.role].topic:
+            self._remove(self.bubbles.pop())
         self.welcome.setVisible(not self.bubbles)
         self.scroll.setVisible(bool(self.bubbles))
         self.notice.setText(message)

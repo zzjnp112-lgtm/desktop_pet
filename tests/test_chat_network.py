@@ -109,6 +109,18 @@ class Network(unittest.TestCase):
         self.assertEqual(self.errors, [])
         self.assertEqual(self.server.questions, [[{'role': 'user', 'content': 'one'}]])
 
+    def test_voluntary_reply_has_one_visible_assistant_opener_and_no_implicit_user_turn(self):
+        self.client.send([], '去散步', topic='想做什么？')
+        self.wait()
+        self.client.send([(None, '想做什么？'), ('去散步', 'Hi')], '明天呢？')
+        self.wait()
+        opener = {'role': 'assistant', 'content': '想做什么？'}
+        reply = {'role': 'user', 'content': '去散步'}
+        self.assertEqual(self.server.questions,
+                         [[opener, reply], [opener, reply, {'role': 'assistant', 'content': 'Hi'},
+                                            {'role': 'user', 'content': '明天呢？'}]])
+        self.assertFalse(self.errors)
+
     def use_role(self):
         root = self.client.settings.parent
         (root / 'meta.json').write_text('{"version":"v24"}')

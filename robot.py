@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
 from chat_api import ChatError, Role, chat_profile
+from companion import Companion
 from emotions import Mood, Reactions, gaze_at
 from placement import corner, fit, place, work_areas
 from reaction_bubble import ReactionBubble
@@ -137,6 +138,7 @@ class Robot(QWidget):
             self.areas = areas
             if changed:
                 self.bubble.conceal()
+                self.companion.card.conceal()
             if self.flight is not None:
                 if changed:
                     self.catch()
@@ -164,6 +166,7 @@ class Robot(QWidget):
             self.after_land = None
         if name != 'idle':
             self.bubble.conceal()
+            self.companion.card.conceal()
         if name not in ('idle', 'walk'):
             self.reactions.reset_stroke()
         self.mood = next((m for m in Mood if m.clip == name), Mood.CALM)
@@ -225,7 +228,8 @@ class Robot(QWidget):
                     self.react(self.after_land)
                 elif self.clip != 'idle':
                     self.play('idle')
-                elif self.chat_enabled:
+                elif (self.chat_enabled or self.companion.card.isVisible()
+                      or self.companion.configuring()):
                     self.play('idle')
                 elif not self.auto_walk or random.random() < 0.25:
                     self.play('sleep', random.randint(3, 6))
@@ -288,6 +292,7 @@ class Robot(QWidget):
         elif event.button() == Qt.LeftButton:
             self.chat_toggle.stop()
             self.bubble.conceal()
+            self.companion.card.conceal()
             self.reactions.reset_stroke()
             self.catch()
             self.clock.stop()
@@ -417,6 +422,7 @@ class Robot(QWidget):
 
     def change_size(self, scale):
         self.bubble.conceal()
+        self.companion.card.conceal()
         self.catch()
         # Keep the foot line and the horizontal centre still when resizing.
         offset = QPoint(self.atlas.size // 2, self.atlas.floor) * (self.scale - scale)
@@ -457,6 +463,7 @@ class Robot(QWidget):
         self.reactions.taps = 0
         self.reactions.reset_stroke()
         self.bubble.conceal()
+        self.companion.card.conceal()
 
     def set_chat(self, enabled):
         """Remember explicit toggles. Hiding during a drag keeps the draft and preference."""
@@ -464,6 +471,7 @@ class Robot(QWidget):
         self.chat_enabled = enabled
         self.chat_action.setChecked(enabled)
         if enabled:
+            self.companion.schedule.company = 0
             self.set_through(False)
             if not self.isVisible():
                 self.show()
@@ -529,9 +537,11 @@ class Robot(QWidget):
         super().showEvent(event)
         self.render_frame()
         self.sync_chat()
+        self.companion.resume()
 
     def hideEvent(self, event):
         self.cancel_interaction()
+        self.companion.hide()
         self.eyes_clock.stop()
         if self.chat is not None:
             self.chat.conceal()
@@ -577,6 +587,7 @@ class Robot(QWidget):
         self.bubble_action.setCheckable(True)
         self.bubble_action.setChecked(self.prefs.value('reactionBubbles', True, type=bool))
         self.bubble_action.triggered.connect(self.set_bubbles)
+        self.companion = Companion(self)
         sizes = self.menu.addMenu('调整大小')
         group = QActionGroup(sizes)
         for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):

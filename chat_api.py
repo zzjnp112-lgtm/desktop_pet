@@ -191,12 +191,15 @@ def styled_persona(settings):
     return f'{PERSONA}\n\n保留小铆的身份和能力范围，按以下风格聊天：\n{style}'
 
 
-def request_body(model, history, question, instructions=PERSONA):
+def request_body(model, history, question, instructions=PERSONA, topic=''):
     """Send completed exchanges and the new question, without tools or desktop context."""
     messages = []
     for user, assistant in history:
-        messages.extend([{'role': 'user', 'content': user},
-                         {'role': 'assistant', 'content': assistant}])
+        if user is not None:
+            messages.append({'role': 'user', 'content': user})
+        messages.append({'role': 'assistant', 'content': assistant})
+    if topic:
+        messages.append({'role': 'assistant', 'content': topic})
     messages.append({'role': 'user', 'content': question})
     data = dict(model=model, instructions=instructions, input=messages, stream=True,
                 store=False, max_output_tokens=2048)
@@ -294,7 +297,7 @@ class ChatClient(QObject):
         self.stream = None
         self.targets = {}
 
-    def send(self, history, question, role=Role.XIAOMAO):
+    def send(self, history, question, role=Role.XIAOMAO, *, topic=''):
         if self.reply is not None:
             return
         try:
@@ -324,7 +327,7 @@ class ChatClient(QObject):
         proxy = QNetworkProxy.NoProxy if api.base.startswith('http://') else QNetworkProxy.DefaultProxy
         self.network.setProxy(QNetworkProxy(proxy))
         self.stream = ResponseStream()
-        reply = self.network.post(req, request_body(api.model, history, question, instructions))
+        reply = self.network.post(req, request_body(api.model, history, question, instructions, topic))
         self.reply = reply
         reply.readyRead.connect(self._read)
         reply.finished.connect(self._read)
