@@ -8,14 +8,18 @@ Set-Location $Root
 
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
 if (-not (Test-Path $Python)) {
-    $Python = (Get-Command py.exe -ErrorAction SilentlyContinue).Source
-    if ($Python) {
-        & $Python -3 -m venv (Join-Path $Root '.venv')
+    $SystemPython = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
+    if ($SystemPython) {
+        & $SystemPython -m venv (Join-Path $Root '.venv')
         $Python = Join-Path $Root '.venv\Scripts\python.exe'
     }
 }
 if (-not (Test-Path $Python)) {
-    $Python = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
+    $PythonLauncher = (Get-Command py.exe -ErrorAction SilentlyContinue).Source
+    if ($PythonLauncher) {
+        & $PythonLauncher -3.11 -m venv (Join-Path $Root '.venv')
+        $Python = Join-Path $Root '.venv\Scripts\python.exe'
+    }
 }
 if (-not $Python -or -not (Test-Path $Python)) {
     throw '未找到 Python。请安装 Python 3.10 或更高版本，并勾选加入 PATH。'
