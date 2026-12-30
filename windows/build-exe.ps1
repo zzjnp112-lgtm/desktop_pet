@@ -21,8 +21,10 @@ if (-not $Python -or -not (Test-Path $Python)) {
     throw '未找到 Python。请安装 Python 3.10 或更高版本，并勾选加入 PATH。'
 }
 
-& $Python -m pip install --upgrade pip pyinstaller PySide6 keyring
-if ($LASTEXITCODE -ne 0) { throw '安装打包依赖失败。' }
+$PipOutput = & $Python -m pip install --upgrade pip pyinstaller PySide6 keyring 2>&1
+$PipExitCode = $LASTEXITCODE
+$PipOutput | Write-Host
+if ($PipExitCode -ne 0) { throw '安装打包依赖失败。' }
 
 Remove-Item (Join-Path $Root 'build') -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $Root 'dist') -Recurse -Force -ErrorAction SilentlyContinue
@@ -38,8 +40,13 @@ $PyInstallerArgs = @(
     '--hidden-import', 'keyring.backends.Windows',
     'main.py'
 )
-& $Python -m PyInstaller @PyInstallerArgs
-if ($LASTEXITCODE -ne 0) { throw 'PyInstaller 构建失败。' }
+$PyInstallerOutput = & $Python -m PyInstaller @PyInstallerArgs 2>&1
+$PyInstallerExitCode = $LASTEXITCODE
+$PyInstallerOutput | Write-Host
+if ($PyInstallerExitCode -ne 0) {
+    $PyInstallerOutput | Set-Content (Join-Path $Root 'pyinstaller-build.log')
+    throw 'PyInstaller 构建失败。'
+}
 
 $Executable = Join-Path $Root 'dist\Xiaomao\Xiaomao.exe'
 if (-not (Test-Path $Executable)) { throw "没有生成 $Executable" }

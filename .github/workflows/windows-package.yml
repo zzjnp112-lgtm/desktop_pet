@@ -51,7 +51,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xiaomao-windows-build-log
-          path: build.log
+          path: |
+            build.log
+            pyinstaller-build.log
           if-no-files-found: warn
 
       - name: Publish diagnostic log
