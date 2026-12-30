@@ -25,8 +25,6 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
-[Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"
