@@ -15,6 +15,8 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequ
 
 DEFAULT_API = 'https://api.openai.com/v1'
 DEFAULT_MODEL = 'gpt-6.3-astra'
+DEEPSEEK_API = 'https://api.deepseek.com'
+DEEPSEEK_MODEL = 'deepseek-flash'
 PERSONA = (
     '你是小铆，一只住在桌面上的像素小机器人，正在和用户聊天。'
     '说话自然、温暖、简洁，优先使用对方的语言。日常聊天回复一到三句话，'
@@ -36,6 +38,22 @@ TIMEOUT_MS = 60000
 
 class ChatError(Exception):
     """A message safe to show in the conversation."""
+
+
+class Provider(Enum):
+    CODEX = 'codex'
+    DEEPSEEK = 'deepseek'
+
+    @property
+    def label(self):
+        return 'Codex' if self is Provider.CODEX else 'DeepSeek'
+
+    @classmethod
+    def load(cls, prefs):
+        try:
+            return cls(prefs.value('chatProvider', cls.CODEX.value))
+        except ValueError:
+            return cls.CODEX
 
 
 class Role(Enum):
@@ -141,9 +159,12 @@ def load_skill(directory):
         raise ChatError('无法载入完整 Skill，请检查目录、清单和 SKILL.md。') from None
 
 
-def chat_profile(settings):
+def chat_profile(settings, provider=Provider.CODEX):
     """Read the destination and role directory without loading credentials or prompts."""
     try:
+        if provider is Provider.DEEPSEEK:
+            options = json.loads(settings.read_text(encoding='utf-8')) if settings.exists() else {}
+            return DEEPSEEK_API, False, options.get('skill_dir')
         if settings.exists():
             selection = json.loads(settings.read_text(encoding='utf-8'))
             base = selection['codex_base_url'].rstrip('/')
@@ -153,12 +174,17 @@ def chat_profile(settings):
         raise ChatError('无法读取 chat.json，请检查聊天设置。') from None
 
 
-def connection(settings):
+def connection(settings, provider=Provider.CODEX, deepseek_key=None):
     """An absent local selection uses the standard API environment, never implicit Codex auth."""
     try:
-        base, pinned, skill_dir = chat_profile(settings)
+        base, pinned, skill_dir = chat_profile(settings, provider)
         _check_url(base, pinned)
-        if pinned:
+        if provider is Provider.DEEPSEEK:
+            key = os.environ.get('DEEPSEEK_API_KEY') if deepseek_key is None else deepseek_key
+            if not key:
+                raise ChatError('请先点「填写密钥」配置 DeepSeek。')
+            result = Connection(base, DEEPSEEK_MODEL, key, skill_dir)
+        elif pinned:
             result = _codex(base, skill_dir)
         else:
             if not os.environ.get('OPENAI_API_KEY'):
@@ -167,7 +193,8 @@ def connection(settings):
                                 os.environ['OPENAI_API_KEY'])
         if (not isinstance(result.model, str) or not result.model.strip() or
                 not isinstance(result.key, str) or not result.key.isascii() or
-                not result.key.isprintable() or not result.key.strip()):
+                not result.key.isprintable() or not result.key.strip()
+                or (provider is Provider.DEEPSEEK and ' ' in result.key)):
             raise ChatError('请检查模型名称和 API 密钥。')
         return result
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -191,7 +218,7 @@ def styled_persona(settings):
     return f'{PERSONA}\n\n保留小铆的身份和能力范围，按以下风格聊天：\n{style}'
 
 
-def request_body(model, history, question, instructions=PERSONA, topic=''):
+def request_body(model, history, question, instructions=PERSONA, topic='', provider=Provider.CODEX):
     """Send completed exchanges and the new question, without tools or desktop context."""
     messages = []
     for user, assistant in history:
@@ -202,13 +229,19 @@ def request_body(model, history, question, instructions=PERSONA, topic=''):
         messages.append({'role': 'assistant', 'content': topic})
     messages.append({'role': 'user', 'content': question})
     data = dict(model=model, instructions=instructions, input=messages, stream=True,
-                store=False, max_output_tokens=2048)
-    if model.startswith('gpt-6'):
-        data['reasoning'] = {'effort': 'low'}
+                max_output_tokens=2048)
+    if provider is Provider.DEEPSEEK:
+        data['reasoning'] = {'effort': 'none'}
+    else:
+        data['store'] = False
+        if model.startswith('gpt-6'):
+            data['reasoning'] = {'effort': 'low'}
     return json.dumps(data, ensure_ascii=False).encode('utf-8')
 
 
 def _failure(status):
+    if status == 402:
+        return '账户余额不足，请检查所选服务的额度。'
     if status in (401, 403):
         return '模型拒绝了访问，请检查密钥和权限。'
     if status in (400, 404, 422):
@@ -286,9 +319,11 @@ class ChatClient(QObject):
     failed = Signal(str)
     requested = Signal(bool, str, int)
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, provider=Provider.CODEX, deepseek_key=None):
         super().__init__(parent)
         self.settings = settings
+        self.provider = provider
+        self.deepseek_key = deepseek_key
         self.network = QNetworkAccessManager(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -301,7 +336,11 @@ class ChatClient(QObject):
         if self.reply is not None:
             return
         try:
-            api = connection(self.settings)
+            if self.provider is Provider.DEEPSEEK:
+                key = self.deepseek_key.resolve() if self.deepseek_key else None
+                api = connection(self.settings, self.provider, key)
+            else:
+                api = connection(self.settings)
             skill = load_skill(api.skill_dir) if role is Role.SKILL else None
             if skill is not None:
                 instructions = f'{SKILL_CONTEXT}\n\n{skill.text}'
@@ -313,10 +352,11 @@ class ChatClient(QObject):
             self.failed.emit(str(exc))
             return
         target = (api.base, api.skill_dir if role is Role.SKILL else None)
-        if history and self.targets.get(role) != target:
+        channel = (self.provider, role)
+        if history and self.targets.get(channel) != target:
             self.failed.emit('模型服务或角色目录已切换，请先清空当前对话。')
             return
-        self.targets[role] = target
+        self.targets[channel] = target
         req = QNetworkRequest(QUrl(api.base + '/responses'))
         req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
         req.setAttribute(QNetworkRequest.CookieLoadControlAttribute, QNetworkRequest.Manual)
@@ -327,7 +367,8 @@ class ChatClient(QObject):
         proxy = QNetworkProxy.NoProxy if api.base.startswith('http://') else QNetworkProxy.DefaultProxy
         self.network.setProxy(QNetworkProxy(proxy))
         self.stream = ResponseStream()
-        reply = self.network.post(req, request_body(api.model, history, question, instructions, topic))
+        body = request_body(api.model, history, question, instructions, topic, self.provider)
+        reply = self.network.post(req, body)
         self.reply = reply
         reply.readyRead.connect(self._read)
         reply.finished.connect(self._read)

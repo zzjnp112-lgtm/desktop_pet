@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from chat import HISTORY, beside
-from chat_api import ChatError, MAX_INPUT, ResponseStream, Role, connection, request_body
+from chat_api import ChatError, MAX_INPUT, Provider, ResponseStream, Role, connection, request_body
 from robot import Robot
 
 
@@ -165,6 +165,71 @@ class Panel(unittest.TestCase):
         c.show_profile()
         self.pump()
         return root
+
+    def test_service_switch_stops_stream_and_keeps_its_topic_and_draft(self):
+        p, c = self.pet, self.panel
+        self.assertIs(p.provider, Provider.CODEX)
+        self.assertTrue(p.provider_actions[Provider.CODEX].isChecked())
+        self.assertFalse(c.key_button.isVisible())
+        c.invite('周末想做什么？')
+        c.input.setPlainText('看电影')
+        c.send()
+        c.client.partial.emit('半句')
+        with patch.object(c.client, 'cancel') as cancel:
+            c.provider_buttons[Provider.CODEX].click()
+            cancel.assert_not_called()
+            c.provider_buttons[Provider.DEEPSEEK].click()
+            cancel.assert_called_once()
+        self.assertTrue(p.provider_actions[Provider.DEEPSEEK].isChecked())
+        self.assertTrue(c.key_button.isVisible())
+        self.assertFalse(c.history or c.input.toPlainText() or c.bubbles or c.pending)
+        self.assertTrue(c.can_invite())
+        self.assertFalse(c.input.document().isUndoAvailable())
+        c.invite('想吃什么？')
+        c.input.setPlainText('面')
+        p.provider_actions[Provider.CODEX].trigger()
+        self.assertTrue(c.provider_buttons[Provider.CODEX].isChecked())
+        self.assertEqual(c.input.toPlainText(), '看电影')
+        self.assertEqual(c.opener.text(), '周末想做什么？')
+        self.assertFalse(c.history or c.input.isReadOnly() or c.bubbles)
+        c.clear()
+        c.provider_buttons[Provider.DEEPSEEK].click()
+        self.assertEqual(c.opener.text(), '想吃什么？')
+        self.assertEqual(c.input.toPlainText(), '面')
+        self.send.assert_called_once()
+
+    def test_four_independent_conversations_and_restart_preferences(self):
+        p, c = self.pet, self.panel
+        self.enable_roles()
+        for api in Provider:
+            for role in Role:
+                p.select_provider(api)
+                c.select_role(role)
+                self.assertFalse(c.bubbles or c.history or c.input.toPlainText())
+                label = f'{api.value}-{role.value}'
+                c.input.setPlainText(label)
+                c.send()
+                c.client.answered.emit('回复' + label)
+                c.input.setPlainText('草稿' + label)
+        for api in Provider:
+            for role in Role:
+                c.select_role(role)
+                c.provider_buttons[api].click()
+                label = f'{api.value}-{role.value}'
+                self.assertEqual(c.input.toPlainText(), '草稿' + label)
+                self.assertEqual(c.history, [(label, '回复' + label)])
+                self.assertEqual([b.toPlainText() for b in c.bubbles], [label, '回复' + label])
+        self.assertEqual(self.send.call_count, 4)
+        self.assertEqual(self.prefs.value('chatProvider'), 'deepseek')
+        self.assertNotIn('deepseek-skill', Path(self.prefs.fileName()).read_text())
+        other = Robot(self.prefs)
+        self.addCleanup(other.deleteLater)
+        self.addCleanup(other.tray.hide)
+        self.addCleanup(other.hide)
+        other.show()
+        self.assertEqual(other.chat.client.provider, Provider.DEEPSEEK)
+        self.assertTrue(other.chat.skill_button.isChecked())
+        self.assertFalse(other.chat.history or other.chat.input.toPlainText())
 
     def test_role_switch_separates_history_drafts_undo_and_clear(self):
         c = self.panel

@@ -9,7 +9,8 @@ from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPo
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
                                QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 
-from chat_api import ChatClient, ChatError, MAX_INPUT, Role, chat_profile, load_skill, skill_version
+from chat_api import (ChatClient, ChatError, MAX_INPUT, Provider, Role, chat_profile,
+                      load_skill, skill_version)
 
 HISTORY = 6
 INK = '#24344e'
@@ -33,7 +34,7 @@ class Conversation:
 
 def beside(pet, area):
     """Prefer above the sprite and keep the entire panel on the same monitor."""
-    width, height = min(352, area.width()), min(316, area.height())
+    width, height = min(352, area.width()), min(354, area.height())
     size = QSize(width, height)
     middle = pet.center()
     x, y = middle.x() - width // 2, middle.y() - height // 2
@@ -114,14 +115,13 @@ class Bubble(QTextEdit):
 
 
 class Welcome(QWidget):
-    def __init__(self, atlas):
+    def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setSpacing(3)
         layout.setAlignment(Qt.AlignCenter)
         bot = QLabel()
         bot.setAlignment(Qt.AlignCenter)
-        bot.setPixmap(atlas.sprite('wave', 2, 1, False)[0])
         layout.addWidget(bot)
         self.message = QLabel('嗨，今天想聊点什么？')
         self.message.setAlignment(Qt.AlignCenter)
@@ -150,6 +150,14 @@ QFrame#roles QPushButton { color: #215752; padding: 0px 6px; font-size: 13px; fo
 QFrame#roles QPushButton:hover { background: #f4fffc; }
 QFrame#roles QPushButton:checked { background: #234860; color: #ffffff; }
 QFrame#roles QPushButton:focus { border: 2px solid #e99d34; }
+QLabel#api { font-size: 12px; font-weight: bold; color: #536276; }
+QFrame#services { background: #ede9dd; border-radius: 7px; }
+QFrame#services QPushButton { font-weight: bold; font-size: 12px; padding: 0px 8px; }
+QFrame#services QPushButton:hover { background: #ffffff; }
+QFrame#services QPushButton:checked { background: #234860; color: white; }
+QFrame#services QPushButton:focus { border: 2px solid #e99d34; }
+QPushButton#key { color: #095c5a; background: #d7f6ee; font-size: 12px; font-weight: bold; }
+QPushButton#key:hover { background: #a9f2dc; }
 QFrame#topic { background: #d7f6ee; border-radius: 7px; }
 QLabel#opener { font-size: 13px; color: #175655; }
 QPushButton { background: transparent; border: 1px solid transparent; border-radius: 5px;
@@ -187,11 +195,11 @@ class ChatPanel(QWidget):
         self.background = QPixmap()
         self.tail = None
         self.prefs = robot.prefs
-        self.conversations = {role: Conversation() for role in Role}
+        self.sessions = {api: {role: Conversation() for role in Role} for api in Provider}
         self.role = None
         self.bubbles = deque()
         self.pending = None
-        self.client = ChatClient(settings, self)
+        self.client = ChatClient(settings, self, provider=robot.provider, deepseek_key=robot.deepseek_key)
         self.client.partial.connect(self.update_reply)
         self.client.answered.connect(self.finish)
         self.client.failed.connect(self.error)
@@ -202,9 +210,8 @@ class ChatPanel(QWidget):
         header = QHBoxLayout()
         header.setSpacing(6)
         header.setContentsMargins(0, 0, 0, 4)
-        avatar = QLabel()
-        avatar.setPixmap(robot.atlas.sprite('idle', 0, 1, False)[0].scaled(32, 32))
-        header.addWidget(avatar)
+        self.avatar = QLabel()
+        header.addWidget(self.avatar)
         self.title = QLabel('小铆', objectName='title')
         header.addWidget(self.title)
         self.roles = QFrame(objectName='roles')
@@ -225,7 +232,7 @@ class ChatPanel(QWidget):
         self.idle_status = 'AI 对话'
         header.addWidget(self.status, 1)
         self.clear_button = QPushButton('清空')
-        self.clear_button.setToolTip('只清空当前角色的对话和草稿')
+        self.clear_button.setToolTip('只清空当前 API 下该角色的对话和草稿')
         self.clear_button.setFixedSize(42, 30)
         self.clear_button.clicked.connect(self.clear)
         header.addWidget(self.clear_button)
@@ -236,7 +243,34 @@ class ChatPanel(QWidget):
         close.clicked.connect(self.dismissed)
         header.addWidget(close)
         layout.addLayout(header)
-        self.welcome = Welcome(robot.atlas)
+        services = QHBoxLayout()
+        services.setSpacing(6)
+        services.addWidget(QLabel('API', objectName='api'))
+        switch = QFrame(objectName='services')
+        buttons = QHBoxLayout(switch)
+        buttons.setContentsMargins(2, 2, 2, 2)
+        buttons.setSpacing(1)
+        self.provider_buttons = {}
+        for api in Provider:
+            button = QPushButton(api.label)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setFixedHeight(24)
+            button.setToolTip(f'使用 {api.label}，单独保留对话和草稿。切换会停止当前回复。')
+            button.clicked.connect(lambda checked=False, target=api: robot.select_provider(target))
+            buttons.addWidget(button)
+            self.provider_buttons[api] = button
+        services.addWidget(switch)
+        services.addStretch()
+        self.skill_note = QLabel('附带 Skill', objectName='status')
+        self.skill_note.setToolTip('每次发送都会把完整 SKILL.md 一起交给所选 API')
+        services.addWidget(self.skill_note)
+        self.key_button = QPushButton(objectName='key')
+        self.key_button.clicked.connect(robot.edit_key)
+        services.addWidget(self.key_button)
+        layout.addLayout(services)
+        self.welcome = Welcome()
+        self.update_skin(robot.atlas)
         layout.addWidget(self.welcome, 1)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -289,6 +323,14 @@ class ChatPanel(QWidget):
         self.setFocusProxy(self.input)
 
     @property
+    def conversations(self):
+        return self.sessions[self.client.provider]
+
+    def update_skin(self, atlas):
+        self.avatar.setPixmap(atlas.sprite('idle', 0, 1, False)[0].scaled(32, 32))
+        self.welcome.bot.setPixmap(atlas.sprite('wave', 2, 1, False)[0])
+
+    @property
     def history(self):
         return [(q, a) for _, q, a in self.conversations[self.role].turns]
 
@@ -305,8 +347,13 @@ class ChatPanel(QWidget):
         self.input.setFocus()
 
     def select_role(self, role):
-        if role is self.role:
-            self.input.setFocus()
+        self.switch(self.client.provider, role)
+
+    def switch(self, provider, role):
+        """Keep drafts, accepted topics and completed turns in their original conversation."""
+        if provider is self.client.provider and role is self.role:
+            if self.isVisible():
+                self.input.setFocus()
             return
         if self.pending is not None:
             self.client.cancel()
@@ -315,10 +362,12 @@ class ChatPanel(QWidget):
         current = self.conversations[self.role]
         current.draft = self.pending if self.pending is not None else self.input.toPlainText()
         self.pending = None
-        self.role = role
-        self.prefs.setValue('chatRole', role.value)
-        self.prefs.sync()
-        self.role_changed.emit()
+        self.client.provider = provider
+        if role is not self.role:
+            self.role = role
+            self.prefs.setValue('chatRole', role.value)
+            self.prefs.sync()
+            self.role_changed.emit()
         self.reset_view()
         for question, answer in self.conversations[role].exchanges():
             if question is not None:
@@ -329,7 +378,8 @@ class ChatPanel(QWidget):
         restored.draft = ''
         self.input.moveCursor(QTextCursor.End)
         self.show_profile()
-        self.input.setFocus()
+        if self.isVisible():
+            self.input.setFocus()
 
     def locate(self, pet, area):
         target = beside(pet, area)
@@ -353,7 +403,7 @@ class ChatPanel(QWidget):
     def show_profile(self):
         config_error = None
         try:
-            base, _, directory = chat_profile(self.client.settings)
+            base, _, directory = chat_profile(self.client.settings, self.client.provider)
         except ChatError as exc:
             config_error = exc
             directory = None
@@ -361,6 +411,9 @@ class ChatPanel(QWidget):
             saved = self.prefs.value('chatRole', Role.SKILL.value)
             self.role = Role.SKILL if directory is not None and saved == Role.SKILL.value else Role.XIAOMAO
         selected = self.role is Role.SKILL
+        self.skill_note.setVisible(selected)
+        self.provider_buttons[self.client.provider].setChecked(True)
+        self.update_key()
         saved_skill = self.conversations[Role.SKILL]
         show_roles = directory is not None or selected or bool(
             saved_skill.turns or saved_skill.draft or saved_skill.topic)
@@ -389,6 +442,14 @@ class ChatPanel(QWidget):
         self.show_request(base.lower().startswith('http://'), skill.version if skill else '',
                           skill.size if skill else 0, submitted=False)
 
+    def update_key(self):
+        deepseek = self.client.provider is Provider.DEEPSEEK
+        self.key_button.setVisible(deepseek)
+        if deepseek:
+            source = self.client.deepseek_key.source
+            self.key_button.setText('密钥设置' if source else '填写密钥')
+            self.key_button.setToolTip('密钥来源 · ' + source if source else '填写 DeepSeek API 密钥')
+
     def profile_error(self, status, error):
         self.idle_status = status
         self.status.setToolTip(str(error))
@@ -398,7 +459,7 @@ class ChatPanel(QWidget):
         self.idle_status = '未加密' if unencrypted else 'AI 对话'
         if unencrypted and self.roles.isHidden():
             self.idle_status = 'AI 对话 · 未加密'
-        detail = '发送当前消息和本角色最近六轮对话。请勿输入密码或敏感信息。'
+        detail = f'向 {self.client.provider.label} 发送当前消息和本角色在这里的最近六轮对话。请勿输入密码或敏感信息。'
         if version:
             self.skill_button.setText(f'Skill {version}')
             state = '本次请求已附带' if submitted else '已载入，发送消息时将附带'

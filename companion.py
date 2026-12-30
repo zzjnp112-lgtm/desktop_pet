@@ -50,7 +50,8 @@ class Companion(QObject):
     def blocked(self):
         pet = self.pet
         return (not pet.isVisible() or pet.through or pet.chat_enabled or pet.forced_nap
-                or self.configuring() or (pet.chat is not None and pet.chat.pending is not None))
+                or pet.settings_dialog is not None or self.configuring()
+                or (pet.chat is not None and pet.chat.pending is not None))
 
     def update_menu(self):
         now, plan = datetime.now(), self.schedule

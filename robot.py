@@ -10,9 +10,10 @@ from PySide6.QtGui import QActionGroup, QCursor, QIcon, QPainter, QPixmap, QRegi
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
-from chat_api import ChatError, Role, chat_profile
+from chat_api import ChatError, Provider, Role, chat_profile
 from companion import Companion
 from emotions import Mood, Reactions, gaze_at
+from model_keys import DeepSeekKey, KeyDialog
 from placement import corner, fit, place, work_areas
 from reaction_bubble import ReactionBubble
 from toss import Flick, Flight
@@ -63,6 +64,9 @@ class Robot(QWidget):
         self.setMouseTracking(True)
         self.setCursor(Qt.OpenHandCursor)
         self.prefs = prefs
+        self.provider = Provider.load(prefs)
+        self.deepseek_key = DeepSeekKey(prefs)
+        self.settings_dialog = None
         self.atlas = Atlas()
         self.scale = prefs.value('scale', 3, type=int)
         if self.scale not in SCALES:
@@ -229,7 +233,7 @@ class Robot(QWidget):
                 elif self.clip != 'idle':
                     self.play('idle')
                 elif (self.chat_enabled or self.companion.card.isVisible()
-                      or self.companion.configuring()):
+                      or self.companion.configuring() or self.settings_dialog is not None):
                     self.play('idle')
                 elif not self.auto_walk or random.random() < 0.25:
                     self.play('sleep', random.randint(3, 6))
@@ -263,7 +267,8 @@ class Robot(QWidget):
         if self.prefs.value('chatRole', Role.SKILL.value) != Role.SKILL.value:
             return False
         try:
-            return chat_profile(Path(self.prefs.fileName()).with_name('chat.json'))[2] is not None
+            settings = Path(self.prefs.fileName()).with_name('chat.json')
+            return chat_profile(settings, self.provider)[2] is not None
         except ChatError:
             return False
 
@@ -465,6 +470,48 @@ class Robot(QWidget):
         self.bubble.conceal()
         self.companion.card.conceal()
 
+    def select_provider(self, provider):
+        if self.provider is not provider:
+            self.provider = provider
+            self.provider_actions[provider].setChecked(True)
+            self.prefs.setValue('chatProvider', provider.value)
+            self.prefs.sync()
+            self.companion.card.conceal()
+        if self.chat is not None:
+            self.chat.switch(provider, self.chat.role)
+
+    def open_settings(self, dialog):
+        self.cancel_interaction()
+        if self.clip == 'walk':
+            self.play('idle')
+        self.settings_dialog = dialog
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.setModal(True)
+        dialog.finished.connect(self.settings_closed)
+        dialog.adjustSize()
+        bounds = dialog.rect()
+        bounds.moveCenter(self.area.center())
+        dialog.move(bounds.topLeft())
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def settings_closed(self, result):
+        self.settings_dialog = None
+
+    def edit_key(self):
+        if self.settings_dialog is None:
+            dialog = KeyDialog(self, self.deepseek_key)
+            dialog.accepted.connect(self.key_changed)
+            self.open_settings(dialog)
+
+    def key_changed(self):
+        if self.chat is not None:
+            self.chat.update_key()
+            if self.provider is Provider.DEEPSEEK and self.chat.pending is None:
+                self.chat.notice.hide()
+                self.chat.refresh()
+
     def set_chat(self, enabled):
         """Remember explicit toggles. Hiding during a drag keeps the draft and preference."""
         self.cancel_interaction()
@@ -541,6 +588,8 @@ class Robot(QWidget):
 
     def hideEvent(self, event):
         self.cancel_interaction()
+        if self.settings_dialog is not None:
+            self.settings_dialog.reject()
         self.companion.hide()
         self.eyes_clock.stop()
         if self.chat is not None:
@@ -588,6 +637,18 @@ class Robot(QWidget):
         self.bubble_action.setChecked(self.prefs.value('reactionBubbles', True, type=bool))
         self.bubble_action.triggered.connect(self.set_bubbles)
         self.companion = Companion(self)
+        services = self.menu.addMenu('聊天 API')
+        self.provider_actions = {}
+        providers = QActionGroup(services)
+        for api in Provider:
+            action = services.addAction(api.label)
+            providers.addAction(action)
+            action.setCheckable(True)
+            action.setChecked(self.provider is api)
+            action.triggered.connect(lambda checked=False, target=api: self.select_provider(target))
+            self.provider_actions[api] = action
+        services.addSeparator()
+        self.key_action = services.addAction('设置 DeepSeek 密钥…', self.edit_key)
         sizes = self.menu.addMenu('调整大小')
         group = QActionGroup(sizes)
         for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):

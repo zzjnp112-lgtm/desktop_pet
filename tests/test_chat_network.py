@@ -15,7 +15,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from chat_api import ChatClient, Connection, PERSONA, Role, SKILL_CONTEXT
+from chat_api import ChatClient, Connection, DEEPSEEK_MODEL, PERSONA, Provider, Role, SKILL_CONTEXT
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -27,7 +27,9 @@ class Handler(BaseHTTPRequestHandler):
         self.server.requests.append(data)
         self.server.questions.append(data['input'])
         prompt = data['input'][-1]['content']
-        if self.path != '/v1/responses' or self.headers.get('Authorization') != 'Bearer dummy':
+        expected = ('/responses', 'Bearer other') if data['model'] == DEEPSEEK_MODEL else (
+            '/v1/responses', 'Bearer dummy')
+        if (self.path, self.headers.get('Authorization')) != expected:
             self.send_error(400)
             return
         if prompt == 'redirect':
@@ -37,6 +39,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if prompt == 'unauthorized':
             self.send_error(401, 'dummy-private-message')
+            return
+        if prompt == 'balance':
+            self.send_error(402, 'dummy-private-message')
             return
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -100,6 +105,69 @@ class Network(unittest.TestCase):
         timer.stop()
         self.assertIsNone(self.client.reply)
         self.assertFalse(self.client.timer.isActive())
+
+    def use_deepseek(self):
+        endpoint = 'http://127.0.0.1:%s' % self.server.server_port
+        mock = patch('chat_api.DEEPSEEK_API', endpoint)
+        mock.start()
+        self.addCleanup(mock.stop)
+        os.environ['DEEPSEEK_API_KEY'] = 'other'
+        self.client.provider = Provider.DEEPSEEK
+
+    def test_different_paths_credentials_and_history_namespaces(self):
+        self.client.send([], 'first')
+        self.wait()
+        self.use_deepseek()
+        self.client.send([], '第二家')
+        self.wait()
+        self.client.provider = Provider.CODEX
+        self.client.send([('first', 'Hi')], 'third')
+        self.wait()
+        self.assertFalse(self.errors)
+        self.assertEqual(self.answers, ['Hi'] * 3)
+        one, two, three = self.server.requests
+        self.assertEqual([r['model'] for r in (one, two, three)],
+                         ['local-test', DEEPSEEK_MODEL, 'local-test'])
+        self.assertEqual(two['input'], [{'role': 'user', 'content': '第二家'}])
+        self.assertEqual([m['content'] for m in three['input']], ['first', 'Hi', 'third'])
+        self.assertEqual(two['reasoning'], {'effort': 'none'})
+        self.assertNotIn('store', two)
+        self.assertIs(one['store'], False)
+        self.assertTrue(all(r['stream'] and r['instructions'] == PERSONA
+                            for r in self.server.requests))
+
+    def test_deepseek_uses_only_the_selected_role_even_without_codex_credentials(self):
+        self.use_deepseek()
+        root = self.client.settings.parent
+        self.client.settings.write_text(json.dumps({'skill_dir': str(root),
+                                                     'codex_base_url': 'https://unused.invalid'}))
+        (root / 'meta.json').write_text('{"version":"v24"}')
+        (root / 'manifest.json').write_text('{"entrypoints":{"default":"SKILL.md"}}')
+        (root / 'SKILL.md').write_text('虚构角色\n')
+        with patch('chat_api._codex') as codex:
+            self.client.send([], 'demo', Role.SKILL, topic='演示话题')
+            self.wait()
+            self.client.send([], 'demo', Role.XIAOMAO)
+            self.wait()
+            codex.assert_not_called()
+        self.assertFalse(self.errors)
+        self.assertEqual([r['instructions'] for r in self.server.requests],
+                         [SKILL_CONTEXT + '\n\n虚构角色\n', PERSONA])
+        self.assertEqual(self.server.questions[0][0], {'role': 'assistant', 'content': '演示话题'})
+        self.assertEqual(len(self.server.questions[1]), 1)
+
+    def test_deepseek_errors_never_retry_with_codex_or_forward_secrets(self):
+        self.use_deepseek()
+        for prompt in ('redirect', 'unauthorized', 'balance', 'corrupt', 'interrupted'):
+            self.client.send([], prompt)
+            self.wait()
+        self.assertEqual(len(self.errors), 5)
+        self.assertIn('跳转', self.errors[0])
+        self.assertIn('密钥', self.errors[1])
+        self.assertIn('余额', self.errors[2])
+        self.assertNotIn('dummy', str(self.errors))
+        self.assertFalse(self.answers)
+        self.assertEqual(len(self.server.requests), 5)
 
     def test_success_and_single_flight(self):
         self.client.send([], 'one')

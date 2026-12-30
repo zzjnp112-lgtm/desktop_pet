@@ -31,6 +31,7 @@ sh start.sh
 | 轻点额头，或不按键在头盔上左右来回摸一下 | 眯起眼睛，冒出爱心 |
 | 点击身体 | 挥手打招呼，睡着时会惊醒、揉眼睛 |
 | 双击身体，或右键勾选「显示对话框」 | 打开或收起聊天小框 |
+| 右键 → 聊天 API，或对话框中点击服务名 | 切换 Codex 和 DeepSeek，默认 Codex |
 | 快速连点三下 | 小铆摇头抗议，对话框保持原状 |
 | 按住左键慢拖，或停一下再松手 | 准确放下，记住新位置。跨屏拖动后在新屏活动 |
 | 按住左键快速一甩，在移动时松手 | 顺着最后甩动的方向翻滚飞出，落地后轻轻弹一下 |
@@ -87,26 +88,36 @@ sh start.sh
 
 对话框默认收起。展开后小铆暂停自由散步，拖动和飞行时暂时收起小框，落地后重新显示。按 Enter 或点「发送」提问，Shift+Enter 换行。每条消息最多 2000 字。「停止」会中断接收并把问题放回输入框。按 Esc 或点右上角的 × 收起小框，草稿和正在接收的回复会保留。开启鼠标穿透也会关闭对话框。
 
-每个角色在内存里各自保留最近六轮完整问答和一份草稿。发送时只附上当前角色的几轮问答和角色说明，不额外读取桌面截图、其他会话或项目内容，也不启用工具。「清空」会停止接收并清掉当前角色的对话和草稿。退出后不保存问答或草稿。请求使用 `store: false`，服务端的数据保留和计费规则由所选服务决定。
+### 选择聊天 API
+
+首次默认使用 **Codex**。点击对话框第二排的服务名，或右键打开「聊天 API」切换。重启会记住选择。切换不会发送消息，正在接收的回复会停止，原问题会回到原来的草稿里。已发出去的请求可能仍会计费。服务不可用时会提示原因，不会自动转发给另一家。
+
+每个 API 和角色组合在内存里单独保留最近六轮完整问答、草稿和待回复话题。「清空」只影响当前组合，退出后这些内容全部清除。发送时只附上当前组合的对话、已接受的话题和角色说明，不读取桌面截图、其他会话或项目内容，也不启用工具。服务端的数据保留和计费规则由所选服务决定。
+
+**DeepSeek** 使用 [DeepSeek Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/) 的 `deepseek-flash` 模型。请求只发到 `https://api.deepseek.com/responses`。点击「填写密钥」或右键选择「聊天 API」→「设置 DeepSeek 密钥…」。密钥只用于 DeepSeek，不会写入桌宠配置文件。保存密钥不会发起请求。
+
+- 默认只在本次运行使用。勾选「保存到系统密钥环」可在重启后继续使用，需要已解锁的桌面密钥环及 Python 包 `SecretStorage`（可用 `python3 -m pip install SecretStorage` 安装）。
+- 也可以给启动小铆的进程设置 `DEEPSEEK_API_KEY`。优先使用本次填写的密钥，其次是已选用的系统密钥环记录，最后才是环境变量。读取密钥环失败会提示处理，不会悄悄换用其他密钥。
+- 在「密钥设置」中可更换或忘记小铆的密钥。临时填写不会覆盖密钥环记录。「忘记密钥」需要再次确认，且不修改环境变量。
 
 ### 对话角色
 
 配置好 Skill 后，点击聊天框顶部的「原版小铆」或「Skill v24」直接切换，版本号跟随本机文件。深色按钮是当前角色。首次打开默认选中已配置的 Skill，此后重启会记住选择。回复中切换会停止接收，把原问题放回原角色的草稿，切换本身不会发送消息。
 
-使用本机 Codex 配置时，可以在下方的 `chat.json` 中加入 `"skill_dir": "/绝对路径/角色目录"`。目录内需要有 `manifest.json`（`entrypoints.default` 指向 `SKILL.md`）、`meta.json`（版本号如 `v1`）及 UTF-8 编码的 `SKILL.md`。
+两个 API 共用下方 `chat.json` 中的 `"skill_dir": "/绝对路径/角色目录"`。目录内需要有 `manifest.json`（`entrypoints.default` 指向 `SKILL.md`）、`meta.json`（版本号如 `v1`）及 UTF-8 编码的 `SKILL.md`。
 
 「原版小铆」只用内置角色说明。选中 Skill 时，悬停在按钮上可查看原文字节数和请求状态。每次发送时会重新读取 `SKILL.md`，将完整原文交给所选模型。请先确认文件内容和传输方式。无法读取或超过 256 KiB 时会停止发送并保留草稿，仍可切回小铆。不会额外上传原始语料、历史版本或运行包内脚本。
 
 未配置 `skill_dir` 时，可以在用户配置目录下的 `xiaomao-pet/skill.md` 写入语气和措辞偏好（UTF-8，最多 4096 字）。每次发送消息时，文件全文会随角色说明发给当前模型。请勿放入聊天记录、身份资料或密钥。编辑后下一条消息生效，移除或清空文件即可恢复默认口吻。
 
-### 连接模型
+### 配置 Codex
 
-可选择以下一种方式使用兼容 [OpenAI Responses API](https://developers.openai.com/api/docs/guides/streaming-responses/) 的服务。未配置时，其他桌宠功能仍可正常使用。
+Codex 选项沿用原来的 [OpenAI Responses API](https://developers.openai.com/api/docs/guides/streaming-responses/) 设置，请求使用 `store: false`。未配置时，DeepSeek 和离线功能仍可正常使用。
 
 - **独立 API 密钥**　给启动小铆的进程设置 `OPENAI_API_KEY`。可选 `OPENAI_MODEL` 和 `OPENAI_BASE_URL`，默认模型为 `gpt-6.3-astra`，默认服务为 `https://api.openai.com/v1`。修改环境变量后需退出再启动。
 - **复用本机 Codex 的 API 密钥**　在 `~/.config/xiaomao-pet/chat.json` 中保存 `{"codex_base_url":"https://api.openai.com/v1"}`，自定义网关需填入自己的完整基础地址，末尾不加 `/responses`。若设置了 `XDG_CONFIG_HOME`，则使用该目录下的 `xiaomao-pet/chat.json`。Python 3.11 以下先执行 `python3 -m pip install tomli`。此文件优先于环境变量，删除后恢复独立模式。
 
-复用模式在发送时核对 `~/.codex/config.toml` 当前模型服务的地址，匹配后才从 `~/.codex/auth.json` 读取 API 密钥。仅支持基于 API 密钥的登录和 Responses 接口，不使用 ChatGPT 登录令牌。更换服务后请先清空旧对话。
+复用模式在发送时核对 `~/.codex/config.toml` 当前模型服务的地址，匹配后才从 `~/.codex/auth.json` 读取 API 密钥。仅支持基于 API 密钥的登录和 Responses 接口，不使用 ChatGPT 登录令牌。修改 Codex 目标地址后请先清空该地址下的旧对话。
 
 优先使用 HTTPS。回环地址和复用模式下明确指定的内网 IP 可以使用 HTTP，此时密钥、角色原文和对话在传输途中没有 TLS 加密。请勿把密钥写入聊天消息、角色文件、项目文件或版本库。
 
@@ -116,6 +127,7 @@ sh start.sh
 
 - 重新绘制角色可用 `python3 art/sprites.py`，需要 Pillow。
 - 重新生成演示图可用 `python3 art/preview.py`，需要 Pillow 和系统的 Noto Sans CJK 字体。
+- 在项目目录执行 `python3 -m art.chat_preview`，使用临时配置和虚构文本离线生成聊天预览，需要 Pillow、PySide6 和 Noto Sans CJK 字体。
 - 在项目目录执行 `python3 -m art.emotion_preview`，使用实际的表情和互动气泡生成情绪预览，需要 Pillow、PySide6 和 Noto Sans CJK 字体。
 - 在项目目录执行 `python3 -m art.care_preview`，使用默认设置和本地短句生成陪伴预览，需要 Pillow、PySide6 和 Noto Sans CJK 字体。
 - 在项目目录执行 `python3 -m art.throw_preview`，使用实际抛掷算法和精灵图生成抛接演示，需要 Pillow 和 PySide6。
