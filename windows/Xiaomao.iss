@@ -1,6 +1,10 @@
 #define MyAppVersion "0.8.0-rc.1"
-#define MySourceDir GetEnv("SourceDir")
-#define MyOutputDir GetEnv("OutputDir")
+#ifndef SourceDir
+  #define SourceDir "..\dist\Xiaomao"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\dist\installer"
+#endif
 
 [Setup]
 AppId={{B6F1D7C7-8D28-4DB8-BB5A-8A6B74D7C2A1}
@@ -13,7 +17,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir={#MyOutputDir}
+OutputDir={#OutputDir}
 OutputBaseFilename=小铆-像素桌宠-安装程序
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\Xiaomao.exe
@@ -29,7 +33,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "startup"; Description: "登录 Windows 后自动启动小铆"; GroupDescription: "快捷方式"
 
 [Files]
-Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\小铆像素桌宠"; Filename: "{app}\Xiaomao.exe"; WorkingDir: "{app}"
