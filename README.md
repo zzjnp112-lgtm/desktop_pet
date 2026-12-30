@@ -14,6 +14,12 @@ cd desktop_pet
 sh start.sh
 ```
 
+### Windows
+
+Windows 10 和 Windows 11 用户请在 PowerShell 中运行 `Set-ExecutionPolicy -Scope Process Bypass`，再执行 `.\windows\install.ps1`。安装脚本会创建项目专用虚拟环境，安装 PySide6 和 Windows 凭据管理器支持，并创建当前用户的开机启动快捷方式。手动启动或退出可以运行 `start.bat` 和 `start.bat --quit`。详细说明见 [`windows/README.md`](windows/README.md)。
+
+Windows 使用用户应用数据目录保存桌面位置、皮肤、记忆本和导入的 Skill。程序不依赖 X11、systemd 或 Linux Secret Service。Windows 上暂时无法取得系统键鼠空闲秒数时，陪伴计时按程序运行时间计算。
+
 如果使用压缩包，进入解压后的 `desktop-pet` 目录，运行 `sh start.sh` 即可。缺少 PySide6 时，先在项目目录创建并激活虚拟环境，安装依赖后再启动。
 
 ```sh

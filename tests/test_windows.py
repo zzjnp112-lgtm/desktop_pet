@@ -1,0 +1,66 @@
+"""Exercise Windows-specific paths without changing the host platform."""
+
+import os
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+from PySide6.QtCore import QSettings, QStandardPaths
+
+import main
+import model_keys
+
+
+class WindowsPaths(unittest.TestCase):
+    def test_windows_control_endpoint_uses_app_local_data_and_named_pipe(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(main.sys, 'platform', 'win32'), \
+                    patch.object(main.QStandardPaths, 'writableLocation', return_value=temp):
+                lock, name = main.control_endpoint()
+        self.assertTrue(lock.endswith(os.path.join('xiaomao-pet', 'instance.lock')))
+        self.assertRegex(name, r'^xiaomao-pet-[0-9a-f]{16}$')
+
+    def test_linux_control_endpoint_keeps_runtime_socket_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.object(main.sys, 'platform', 'linux'), \
+                    patch.object(main.QStandardPaths, 'writableLocation', return_value=temp):
+                lock, name = main.control_endpoint()
+        self.assertEqual(lock, name + '.lock')
+        self.assertTrue(name.endswith('xiaomao-pet.sock'))
+
+
+class WindowsCredentials(unittest.TestCase):
+    def test_windows_key_storage_uses_keyring_without_dbus(self):
+        values = {}
+
+        def set_password(service, username, value):
+            values[(service, username)] = value
+
+        def get_password(service, username):
+            return values.get((service, username))
+
+        def delete_password(service, username):
+            values.pop((service, username), None)
+
+        fake = types.SimpleNamespace(set_password=set_password, get_password=get_password,
+                                     delete_password=delete_password)
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(model_keys.sys, 'platform', 'win32'), \
+                patch.dict(sys.modules, {'keyring': fake}):
+            prefs = QSettings(str(Path(temp) / 'desktop.ini'), QSettings.IniFormat)
+            key = model_keys.DeepSeekKey(prefs)
+            key.store('sk-windows-test', True)
+            self.assertEqual(key.source, 'Windows 凭据管理器')
+            key.session = ''
+            self.assertEqual(key.resolve(), 'sk-windows-test')
+            key.forget()
+            self.assertEqual(key.resolve(), '')
+
+
+if __name__ == '__main__':
+    unittest.main()

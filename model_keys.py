@@ -1,6 +1,7 @@
-"""Optional, application-specific DeepSeek credentials for the Linux desktop."""
+"""Optional, application-specific DeepSeek credentials for the desktop."""
 
 import os
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -9,9 +10,26 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdi
 from care_view import STYLE
 from chat_api import ChatError, DEEPSEEK_API, DEEPSEEK_MODEL
 
+KEYRING_LABEL = 'Windows 凭据管理器' if sys.platform == 'win32' else '系统密钥环'
+
 
 def _keyring(action, key=''):
     """Access just this app's Secret Service entry, never prompt to unlock a collection."""
+    if sys.platform == 'win32':
+        try:
+            import keyring
+            service = 'xiaomao-pet'
+            username = 'deepseek-api'
+            if action == 'store':
+                keyring.set_password(service, username, key)
+                return
+            if action == 'read':
+                return keyring.get_password(service, username) or ''
+            if action == 'remove':
+                keyring.delete_password(service, username)
+                return
+        except Exception:
+            raise ChatError('Windows 凭据管理器不可用，请只在本次运行使用。') from None
     if not os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
         raise ChatError('当前没有桌面密钥环。可取消勾选，只在本次运行使用。')
     try:
@@ -56,7 +74,7 @@ class DeepSeekKey:
         if self.session:
             return '本次运行'
         if self.saved:
-            return '系统密钥环'
+            return 'Windows 凭据管理器' if sys.platform == 'win32' else '系统密钥环'
         if os.environ.get('DEEPSEEK_API_KEY'):
             return '环境变量'
         return ''
@@ -120,7 +138,7 @@ class KeyDialog(QDialog):
         self.editor.setMaxLength(1024)
         self.editor.setInputMethodHints(Qt.ImhHiddenText | Qt.ImhNoPredictiveText)
         layout.addWidget(self.editor)
-        self.remember = QCheckBox('保存到系统密钥环')
+        self.remember = QCheckBox('保存到' + KEYRING_LABEL)
         self.remember.setChecked(key.saved)
         layout.addWidget(self.remember)
         note = QLabel('不勾选时仅本次使用，已有的密钥环记录保持不变。\n保存不会发送消息。选用 Skill 聊天时会附带完整角色原文。', objectName='hint')

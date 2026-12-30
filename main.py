@@ -1,13 +1,13 @@
 """Run one local desktop pet. Starting it again makes the existing pet clickable."""
 
 import argparse
+from hashlib import sha256
 import signal
 import sys
 from pathlib import Path
-from socket import socketpair
 from time import monotonic, sleep
 
-from PySide6.QtCore import QLockFile, QSettings, QSocketNotifier, QStandardPaths
+from PySide6.QtCore import QLockFile, QSettings, QSocketNotifier, QStandardPaths, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
@@ -18,6 +18,31 @@ from robot import ASSETS, Robot
 def run_event_loop(app):
     """Deliver termination signals to Qt even when hiding has stopped animation."""
     stop_signals = (signal.SIGINT, signal.SIGTERM)
+    if sys.platform == 'win32':
+        stopping = False
+
+        def request_stop(*_):
+            nonlocal stopping
+            stopping = True
+
+        previous_handlers = {}
+        for number in stop_signals:
+            try:
+                previous_handlers[number] = signal.signal(number, request_stop)
+            except (OSError, ValueError):
+                pass
+        poll = QTimer()
+        poll.setInterval(100)
+        poll.timeout.connect(lambda: app.quit() if stopping else None)
+        poll.start()
+        try:
+            return app.exec()
+        finally:
+            poll.stop()
+            for number, handler in previous_handlers.items():
+                signal.signal(number, handler)
+
+    from socket import socketpair
     reader, writer = socketpair()
     with reader, writer:
         writer.setblocking(False)
@@ -40,6 +65,23 @@ def run_event_loop(app):
             for number, handler in previous_handlers.items():
                 signal.signal(number, handler)
             signal.set_wakeup_fd(previous_fd)
+
+
+def control_endpoint():
+    """Return a lock path and local-server name for the current platform."""
+    if sys.platform == 'win32':
+        location = QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+        if not location:
+            location = QStandardPaths.writableLocation(QStandardPaths.TempLocation)
+        root = Path(location)
+        root = root / 'xiaomao-pet'
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        token = sha256(str(root).casefold().encode('utf-8')).hexdigest()[:16]
+        return str(root / 'instance.lock'), 'xiaomao-pet-' + token
+    runtime = Path(QStandardPaths.writableLocation(QStandardPaths.RuntimeLocation))
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = str(runtime / 'xiaomao-pet.sock')
+    return name + '.lock', name
 
 
 def acquire_or_notify(lock, name, command):
@@ -72,10 +114,9 @@ def main():
     app.setWindowIcon(QIcon(str(ASSETS / 'icon.png')))
     app.setQuitOnLastWindowClosed(False)
 
-    # The socket is local to the signed-in user's desktop.
-    runtime = Path(QStandardPaths.writableLocation(QStandardPaths.RuntimeLocation))
-    name = str(runtime / 'xiaomao-pet.sock')
-    lock = QLockFile(name + '.lock')
+    # The local endpoint is private to the signed-in user's desktop.
+    lock_path, name = control_endpoint()
+    lock = QLockFile(lock_path)
     lock.setStaleLockTime(0)
     if not acquire_or_notify(lock, name, b'Q' if args.quit else b'S'):
         return 0

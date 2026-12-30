@@ -6,6 +6,12 @@
 - 增加离线自然语言控制和本机提醒，使用 `/聊 ` 可以强制按普通聊天发送。
 - 增加本地记忆本，支持分类、搜索、编辑、提醒、删除和按 API 选择共享。自动记忆默认关闭。
 
+## windows 分支
+
+- 增加 Windows 本地单实例锁、本地控制通道和用户应用数据目录。
+- 增加 Windows 凭据管理器中的 DeepSeek 密钥保存，以及 `start.bat` 和 `windows/install.ps1` 安装启动脚本。
+- Windows 版本不调用 X11、systemd、XScreenSaver 或 Linux Secret Service。
+
 ## v0.7.0-rc.1
 
 - 聊天框和右键菜单可切换 Codex 与 DeepSeek。默认 Codex，重启记住选择。每个服务和角色组合的问答、草稿与话题互相独立。
