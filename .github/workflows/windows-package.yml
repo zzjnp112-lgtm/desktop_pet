@@ -2,7 +2,6 @@ name: Windows package
 
 on:
   push:
-    branches: [windows]
     tags: ['v*-windows*']
   workflow_dispatch:
 
@@ -24,9 +23,17 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --no-progress --yes
-          $env:Path += ';C:\Program Files (x86)\Inno Setup 6'
-          "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8
+          $Candidates = @(
+            (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source,
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          if ($Candidates.Count -eq 0) {
+            choco install innosetup --no-progress --yes
+            $Candidates = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe')
+          }
+          $InnoDir = Split-Path -Parent $Candidates[0]
+          $InnoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8
 
       - name: Build EXE and installer
         shell: pwsh
