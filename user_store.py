@@ -12,8 +12,15 @@ class LocalError(Exception):
 
 
 def read_bytes(path, limit):
-    """Only open a regular file. Never follow a final symlink or block on a FIFO."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    """Read a bounded regular file with platform-appropriate open flags."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('symbolic links are not supported')
+    flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+    # These flags are Unix-only. Windows has no FIFO behavior to disable and
+    # Path.is_symlink() above handles the final path component there.
+    for name in ('O_NONBLOCK', 'O_NOFOLLOW'):
+        flags |= getattr(os, name, 0)
     with os.fdopen(os.open(path, flags), 'rb') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:

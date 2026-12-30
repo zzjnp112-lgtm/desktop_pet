@@ -14,6 +14,7 @@ from PySide6.QtCore import QSettings, QStandardPaths
 
 import main
 import model_keys
+import user_store
 
 
 class WindowsPaths(unittest.TestCase):
@@ -60,6 +61,24 @@ class WindowsCredentials(unittest.TestCase):
             self.assertEqual(key.resolve(), 'sk-windows-test')
             key.forget()
             self.assertEqual(key.resolve(), '')
+
+    def test_bounded_file_reads_work_when_unix_flags_are_unavailable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'prefs.json'
+            path.write_bytes(b'{}')
+            real_os = user_store.os
+
+            class WindowsOs:
+                O_RDONLY = real_os.O_RDONLY
+                O_BINARY = getattr(real_os, 'O_BINARY', 0)
+
+                def __getattr__(self, name):
+                    if name in ('O_NONBLOCK', 'O_NOFOLLOW'):
+                        raise AttributeError(name)
+                    return getattr(real_os, name)
+
+            with patch.object(user_store, 'os', WindowsOs()):
+                self.assertEqual(user_store.read_bytes(path, 16), b'{}')
 
 
 class WindowsPackaging(unittest.TestCase):

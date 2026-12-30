@@ -564,11 +564,14 @@ class Robot(QWidget):
         thread = QThread(self)
         task = UpdateCheckTask()
         task.moveToThread(thread)
+        # Stop the worker before opening the confirmation dialog. The dialog
+        # blocks the main event loop, so a later queued quit could otherwise
+        # delay the download until another UI event is processed.
+        task.checked.connect(thread.quit)
+        task.failed.connect(thread.quit)
         thread.started.connect(task.run)
         task.checked.connect(self._update_checked)
         task.failed.connect(self._update_failed)
-        task.checked.connect(thread.quit)
-        task.failed.connect(thread.quit)
         thread.finished.connect(task.deleteLater)
         thread.finished.connect(self._update_thread_finished)
         thread.finished.connect(thread.deleteLater)
@@ -595,8 +598,10 @@ class Robot(QWidget):
             QMessageBox.Yes,
         )
         if answer == QMessageBox.Yes:
-            self.update_pending = info
-            if self.update_thread is not None:
+            if self.update_thread is None:
+                self._start_update_download(info)
+            else:
+                self.update_pending = info
                 self.update_thread.quit()
 
     def _start_update_download(self, info):

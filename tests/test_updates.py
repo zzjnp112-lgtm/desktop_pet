@@ -81,6 +81,20 @@ class InstallerDownload(unittest.TestCase):
             path = updates.download_installer(info, directory)
             self.assertEqual(Path(path).read_bytes(), content)
 
+    def test_download_removes_partial_file_after_transport_failure(self):
+        info = updates.UpdateInfo(
+            '0.8.1',
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/v0.8.1/xiaomao-windows-installer.exe',
+            'a' * 64,
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/v0.8.1',
+            '',
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(updates, 'urlopen', side_effect=OSError('offline')):
+            with self.assertRaises(updates.UpdateError):
+                updates.download_installer(info, directory)
+            self.assertFalse(list(Path(directory).glob('*.download')))
+
 
 if __name__ == '__main__':
     unittest.main()

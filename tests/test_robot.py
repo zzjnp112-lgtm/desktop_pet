@@ -4,14 +4,15 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PySide6.QtCore import QPoint, QRect, QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from placement import corner, fit, place
-from robot import Atlas, Robot, SCALES
+from robot import Atlas, Robot, SCALES, UpdateInfo
 
 
 class Screens(unittest.TestCase):
@@ -78,6 +79,20 @@ class Sprites(unittest.TestCase):
                 if p.clip != 'walk':
                     break
             self.assertEqual(p.clip, 'idle')
+
+    def test_confirmed_update_starts_download_when_check_thread_finished(self):
+        info = UpdateInfo(
+            '0.8.3',
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/v0.8.3/xiaomao-windows-installer.exe',
+            'a' * 64,
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/v0.8.3',
+            '',
+        )
+        with patch('robot.QMessageBox.question', return_value=QMessageBox.Yes), \
+                patch.object(self.pet, '_start_update_download') as start:
+            self.pet.update_thread = None
+            self.pet._update_checked(info)
+        start.assert_called_once_with(info)
 
     def test_gesture_and_forced_sleep(self):
         p = self.pet
