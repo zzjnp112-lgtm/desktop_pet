@@ -186,6 +186,23 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(self.send.call_args.args[0],
                          [(None, topic), ('我想去海边', '看浪花。')])
 
+    def test_force_reminder_is_centered_and_waits_for_an_explicit_action(self):
+        self.plan.routine = Routine(quiet=False, reminder_level=1)
+        self.ready(Kind.REST)
+        self.assertTrue(self.card.isVisible())
+        self.assertTrue(self.card.force)
+        self.assertIn('强制提醒', self.card.title.text())
+        self.assertFalse(self.card.timeout.isActive())
+        self.assertFalse(self.card.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        center = self.card.geometry().center()
+        expected = self.p.area.center()
+        self.assertLessEqual(abs(center.x() - expected.x()), 1)
+        self.assertLessEqual(abs(center.y() - expected.y()), 1)
+        self.assertTrue(self.card.isVisible())
+        self.card.go.click()
+        self.assertEqual(self.card.kind, Kind.START)
+        self.assertFalse(self.card.force)
+
     def test_dismissal_keeps_draft_and_does_not_contact_chat(self):
         self.ready(Kind.CHAT)
         self.card.timeout.timeout.emit()
@@ -379,10 +396,12 @@ class CompanionTests(unittest.TestCase):
         d.fields['quiet_end'].setTime(QTime(10, 0))
         d.fields['work_minutes'].setValue(51)
         d.fields['rest_minutes'].setValue(12)
+        d.fields['reminder_level'].setCurrentIndex(1)
         d.save_button.click()
         self.assertFalse(d.isVisible())
         self.assertEqual(Routine.load(self.prefs).work_minutes, 51)
         self.assertEqual(Routine.load(self.prefs).rest_minutes, 12)
+        self.assertEqual(Routine.load(self.prefs).reminder_level, 1)
         self.c.configure()
         d.defaults.click()
         self.assertEqual(d.routine(), Routine())

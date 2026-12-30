@@ -182,7 +182,8 @@ class Companion(QObject):
                 return False
         else:
             text = note.text if len(note.text) <= 50 else note.text[:49] + '…'
-            if not self.card.pop(Kind.EVENT, text, False, note.time_label(), 0, pet.area, True):
+            if not self.card.pop(Kind.EVENT, text, False, note.time_label(), 0, pet.area, True,
+                                 self.schedule.routine.reminder_level == 1):
                 return False
             self.event_key = note.key
             if pet.clip in ('walk', 'sleep'):
@@ -205,7 +206,8 @@ class Companion(QObject):
         skill = pet.uses_skill()
         text = self.lines.pick(kind, skill, short_time(plan.rest_until))
         shown = self.card.pop(kind, text, skill, now.strftime('%H:%M'),
-                              plan.routine.rest_minutes, pet.area, automatic)
+                              plan.routine.rest_minutes, pet.area, automatic,
+                              automatic and plan.routine.reminder_level == 1)
         if shown and pet.clip in ('walk', 'sleep'):
             pet.play('idle')
         return shown
