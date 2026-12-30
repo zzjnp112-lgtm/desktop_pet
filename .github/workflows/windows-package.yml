@@ -57,10 +57,6 @@ jobs:
             inno-build.log
           if-no-files-found: warn
 
-      - name: Publish diagnostic log
-        if: always()
-        uses: softprops/action-gh-release@v2
-        with:
       - name: Verify package
         shell: pwsh
         run: |
