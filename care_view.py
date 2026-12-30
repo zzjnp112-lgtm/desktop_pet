@@ -186,9 +186,9 @@ class CareSettings(QDialog):
         banner = QFrame(objectName='heading')
         header = QHBoxLayout(banner)
         header.setContentsMargins(12, 7, 12, 7)
-        avatar = QLabel()
-        avatar.setPixmap(pet.atlas.sprite('wave', 2, 1, False)[0].scaled(50, 50))
-        header.addWidget(avatar)
+        self.avatar = QLabel()
+        self.update_skin(pet.atlas)
+        header.addWidget(self.avatar)
         heading = QVBoxLayout()
         heading.setSpacing(1)
         heading.addWidget(QLabel('小铆的陪伴计划', objectName='name'))
@@ -292,6 +292,9 @@ class CareSettings(QDialog):
         # Bare X11 can leave Qt waiting for a window manager to acknowledge unmapping.
         if QGuiApplication.platformName() == 'xcb':
             self.destroy()
+
+    def update_skin(self, atlas):
+        self.avatar.setPixmap(atlas.sprite('wave', 2, 1, False)[0].scaled(50, 50))
 
     def load(self, cfg):
         for key, control in self.fields.items():

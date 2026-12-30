@@ -5,16 +5,16 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+if __package__:
+    from . import outfits
+else:
+    import outfits
+
 ROOT = Path(__file__).resolve().parents[1]
 SIZE = 64
 FLOOR = 60
-# One palette for all poses, with cool shadows and warm indicator lights.
-INK, RIM, STEEL, PALE = '#142039', '#30445d', '#7396a3', '#b5ced0'
-SHELL, WHITE, SHADE = '#ffefcd', '#fffcf0', '#e0c2a3'
-DEEP, GLASS, EDGE = '#10283e', '#15364c', '#23526a'
-TEAL, MINT, GLEAM, DARK = '#20b9af', '#61f5d4', '#c1ffe5', '#247885'
-RUST, CORAL, GOLD, LEMON = '#bd5135', '#ff803e', '#ffbb4f', '#ffeb88'
-PINK, ROSE = '#ff8e85', '#f45170'
+(INK, RIM, STEEL, PALE, SHELL, WHITE, SHADE, DEEP, GLASS, EDGE, TEAL, MINT,
+ GLEAM, DARK, RUST, CORAL, GOLD, LEMON, PINK, ROSE) = outfits.colors('classic')
 
 
 class Layer:
@@ -41,18 +41,21 @@ class Layer:
                     self.box(x + i, y + j, 1, 1, colors[char])
 
 
-def helmet(im, dx, dy, gaze, expression, light, bend, look):
+def helmet(im, dx, dy, gaze, expression, light, bend, look, skin, flying):
     h = Layer(im, dx, dy)
-    # The flexible stem trails the motion of the chassis.
-    h.bevel(25, 9, 9, 6, 2, INK)
-    h.box(27, 10, 5, 3, STEEL)
-    h.box(27 + min(bend, 0), 6, 4 + abs(bend), 5, INK)
-    h.box(28 + bend, 6, 1, 4, PALE)
-    h.bevel(24 + bend, 1, 10, 9, 3, INK)
-    h.bevel(25 + bend, 2, 8, 7, 2, RUST)
-    h.bevel(25 + bend, 2, 7, 6, 2, CORAL if light else STEEL)
-    h.bevel(26 + bend, 2, 6, 5, 1, GOLD if light else PALE)
-    h.box(27 + bend, 3, 3, 2, WHITE if light else SHELL)
+    if skin == 'classic':
+        # The flexible stem trails the motion of the chassis.
+        h.bevel(25, 9, 9, 6, 2, INK)
+        h.box(27, 10, 5, 3, STEEL)
+        h.box(27 + min(bend, 0), 6, 4 + abs(bend), 5, INK)
+        h.box(28 + bend, 6, 1, 4, PALE)
+        h.bevel(24 + bend, 1, 10, 9, 3, INK)
+        h.bevel(25 + bend, 2, 8, 7, 2, RUST)
+        h.bevel(25 + bend, 2, 7, 6, 2, CORAL if light else STEEL)
+        h.bevel(26 + bend, 2, 6, 5, 1, GOLD if light else PALE)
+        h.box(27 + bend, 3, 3, 2, WHITE if light else SHELL)
+    else:
+        outfits.headwear(h, skin, bend, light, flying)
     for x in (6, 48):
         h.bevel(x, 20, 10, 15, 3, INK)
         h.bevel(x + 1, 22, 8, 11, 2, RIM)
@@ -75,6 +78,7 @@ def helmet(im, dx, dy, gaze, expression, light, bend, look):
     h.box(21, 38, 14, 1, PALE)
     h.box(40, 37, 2, 1, STEEL)
     h.box(43, 37, 2, 1, STEEL)
+    outfits.trim(h, skin, light)
     # The screen shifts slightly as the head turns.
     x = 14 + gaze
     h.bevel(x, 17, 36, 19, 4, INK)
@@ -221,12 +225,14 @@ def effects(im, sparkle, dust, snore, wind):
 def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True, look=(0, 0),
           feet=((0, 0), (0, 0)), hands=((0, 0), (0, 0)), arms=('down', 'down'),
           sparkle=None, dust=0, snore=None, wind=None, stars=None,
-          steam=None, turn=0, back=False):
+          steam=None, turn=0, back=False, skin='classic'):
     im = Image.new('RGBA', (SIZE, SIZE))
     for x, (step, lift) in zip((17, 33), feet):
         foot(im, x + step, 51 + lift, lift < 0)
     torso(im, 0, bob, lit)
-    helmet(im, gaze, bob + nod, gaze, face, lit, bend, look)
+    if not back:
+        outfits.badge(Layer(im, 0, bob), skin, lit)
+    helmet(im, gaze, bob + nod, gaze, face, lit, bend, look, skin, wind is not None)
     if back:
         rear = Layer(im, gaze * 2, bob + nod)
         rear.bevel(14, 16, 36, 21, 4, SHELL)
@@ -242,8 +248,14 @@ def frame(*, bob=0, nod=0, face='normal', gaze=0, bend=0, lit=True, look=(0, 0),
         rear.box(29, 45 - nod, 3, 2, CORAL)
     for x, side, pose, (sx, sy) in zip((22, 42), (-1, 1), arms, hands):
         arm(im, x + sx, 42 + bob + sy, side, pose)
+    outfits.recolor(im, skin)
     if turn:
         im = im.rotate(-turn, resample=Image.NEAREST)
+    if skin in ('cat', 'mecha', 'bear', 'bunny'):
+        if sparkle:
+            sparkle = (min(54, sparkle[0] + 9), max(0, sparkle[1] - 2))
+        if snore:
+            snore = (min(57, snore[0] + 7), snore[1])
     effects(im, sparkle, dust, snore, wind)
     e = Layer(im)
     if stars is not None:
@@ -347,8 +359,8 @@ def poses():
         (360, dict(face='happy', nod=1))]
 
 
-def build():
-    rows = list(poses())
+def build_skin(rows, skin, directory):
+    directory.mkdir(exist_ok=True, parents=True)
     sheet = Image.new('RGBA', (SIZE * max(len(row) for _, row in rows), SIZE * len(rows)))
     manifest = {'size': SIZE, 'floor': FLOOR, 'clips': {}}
     for j, (name, row) in enumerate(rows):
@@ -360,19 +372,28 @@ def build():
                  p.get('gaze', 0)]
                 for _, p in row]
         for i, (_, args) in enumerate(row):
-            sheet.paste(frame(**args), (SIZE * i, SIZE * j))
-    sheet.save(ROOT / 'assets/robot.png', optimize=True)
+            sheet.paste(frame(skin=skin, **args), (SIZE * i, SIZE * j))
+    sheet.save(directory / 'robot.png', optimize=True)
     # Only the opaque interior of the visor changes with the pointer.
     eyes = Image.new('RGBA', (30 * 7, 14 * 5 * 2))
     for gaze in (0, 1):
         left = 17 + 2 * gaze
         for x in range(-3, 4):
             for y in range(-2, 3):
-                patch = frame(gaze=gaze, look=(x, y)).crop((left, 20, left + 30, 34))
+                patch = frame(gaze=gaze, look=(x, y), skin=skin).crop((left, 20, left + 30, 34))
                 eyes.paste(patch, ((x + 3) * 30, (5 * gaze + y + 2) * 14))
-    eyes.save(ROOT / 'assets/eyes.png', optimize=True)
-    frame().resize((192, 192), Image.NEAREST).save(ROOT / 'assets/icon.png', optimize=True)
-    (ROOT / 'assets/clips.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    eyes.save(directory / 'eyes.png', optimize=True)
+    return manifest
+
+
+def build():
+    rows = list(poses())
+    root = ROOT / 'assets'
+    manifest = build_skin(rows, 'classic', root)
+    for skin in outfits.TINT:
+        build_skin(rows, skin, root / 'skins' / skin)
+    frame().resize((192, 192), Image.NEAREST).save(root / 'icon.png', optimize=True)
+    (root / 'clips.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 
 if __name__ == '__main__':

@@ -68,3 +68,18 @@ def corner(area: QRect, side: int) -> QPoint:
     """Leave room between the initial pose and the lower-right screen edges."""
     return fit(QPoint(area.x() + area.width() - side - side // 3,
                       area.y() + area.height() - side - 18), area, side)
+
+
+def dialog_position(rect: QRect, area: QRect, pet: QRect) -> QPoint:
+    """Prefer a centered settings dialog while keeping the live preview in sight."""
+    bounds = QRect(rect)
+    bounds.moveCenter(area.center())
+    if not bounds.intersects(pet):
+        return bounds.topLeft()
+    x, y = bounds.x(), bounds.y()
+    positions = (QPoint(pet.right() + 16, y), QPoint(pet.left() - bounds.width() - 16, y),
+                 QPoint(x, pet.bottom() + 40), QPoint(x, pet.top() - bounds.height() - 40))
+    for pos in positions:
+        if area.contains(QRect(pos, bounds.size())):
+            return pos
+    return bounds.topLeft()

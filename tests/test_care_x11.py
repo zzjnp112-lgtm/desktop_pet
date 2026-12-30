@@ -39,6 +39,16 @@ def check_reopen():
         app.processEvents()
         if dialog.isVisible():
             raise AssertionError(f'Settings still visible after {action}')
+    for open_dialog in (pet.choose_skin, pet.edit_key):
+        for action in ('reject', 'close', 'accept'):
+            open_dialog()
+            dialog = pet.settings_dialog
+            if not QTest.qWaitForWindowExposed(dialog, 1200):
+                raise AssertionError(f'{dialog.windowTitle()} did not map before {action}')
+            getattr(dialog, action)()
+            app.processEvents()
+            if pet.settings_dialog is not None:
+                raise AssertionError(f'Settings still open after {action}')
     pet.hide()
     pet.tray.hide()
 

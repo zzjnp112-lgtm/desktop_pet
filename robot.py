@@ -1,12 +1,11 @@
 """The desktop robot, its pixel masks, gestures, and low-frequency animation clock."""
 
-import json
 import random
 from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QCursor, QIcon, QPainter, QPixmap, QRegion
+from PySide6.QtGui import QActionGroup, QCursor, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
@@ -14,41 +13,13 @@ from chat_api import ChatError, Provider, Role, chat_profile
 from companion import Companion
 from emotions import Mood, Reactions, gaze_at
 from model_keys import DeepSeekKey, KeyDialog
-from placement import corner, fit, place, work_areas
+from placement import corner, dialog_position, fit, place, work_areas
 from reaction_bubble import ReactionBubble
+from skins import ASSETS, Atlas
 from toss import Flick, Flight
+from wardrobe import Wardrobe
 
-ASSETS = Path(__file__).resolve().parent / 'assets'
 SCALES = (2, 3, 4, 5)
-
-
-class Atlas:
-    """Keep the paint image and clickable region derived from the same frame."""
-
-    def __init__(self):
-        spec = json.loads((ASSETS / 'clips.json').read_text(encoding='utf-8'))
-        self.size, self.floor = spec['size'], spec['floor']
-        self.clips = spec['clips']
-        self.sheet = QPixmap(str(ASSETS / 'robot.png'))
-        if self.sheet.isNull():
-            raise RuntimeError('无法打开 assets/robot.png，请保留完整的桌宠文件夹。')
-        patches = QPixmap(str(ASSETS / 'eyes.png'))
-        if patches.isNull():
-            raise RuntimeError('无法打开 assets/eyes.png，请保留完整的桌宠文件夹。')
-        self.eyes = patches, QPixmap.fromImage(patches.toImage().mirrored(True, False))
-        self.cache = {}
-
-    def sprite(self, name, index, scale, left):
-        key = (name, index, scale, left)
-        if key not in self.cache:
-            size = self.size
-            pixmap = self.sheet.copy(index * size, self.clips[name]['row'] * size, size, size)
-            if left:
-                pixmap = QPixmap.fromImage(pixmap.toImage().mirrored(True, False))
-            image = pixmap.scaled(size * scale, size * scale, Qt.IgnoreAspectRatio,
-                                  Qt.FastTransformation)
-            self.cache[key] = image, QRegion(image.mask())
-        return self.cache[key]
 
 
 class Robot(QWidget):
@@ -67,7 +38,7 @@ class Robot(QWidget):
         self.provider = Provider.load(prefs)
         self.deepseek_key = DeepSeekKey(prefs)
         self.settings_dialog = None
-        self.atlas = Atlas()
+        self.atlas = Atlas.saved(prefs)
         self.scale = prefs.value('scale', 3, type=int)
         if self.scale not in SCALES:
             self.scale = 3
@@ -470,6 +441,25 @@ class Robot(QWidget):
         self.bubble.conceal()
         self.companion.card.conceal()
 
+    def choose_skin(self):
+        if self.settings_dialog is None:
+            dialog = Wardrobe(self)
+            dialog.preview.connect(self.wear)
+            self.open_settings(dialog)
+
+    def wear(self, atlas):
+        if self.atlas is atlas:
+            return
+        self.atlas = atlas
+        self.render_frame()
+        icon = self.atlas.icon()
+        self.tray.setIcon(icon)
+        QApplication.setWindowIcon(icon)
+        if self.chat is not None:
+            self.chat.update_skin(atlas)
+        if self.companion.dialog is not None:
+            self.companion.dialog.update_skin(atlas)
+
     def select_provider(self, provider):
         if self.provider is not provider:
             self.provider = provider
@@ -489,9 +479,7 @@ class Robot(QWidget):
         dialog.setModal(True)
         dialog.finished.connect(self.settings_closed)
         dialog.adjustSize()
-        bounds = dialog.rect()
-        bounds.moveCenter(self.area.center())
-        dialog.move(bounds.topLeft())
+        dialog.move(dialog_position(dialog.rect(), self.area, self.geometry()))
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -649,6 +637,7 @@ class Robot(QWidget):
             self.provider_actions[api] = action
         services.addSeparator()
         self.key_action = services.addAction('设置 DeepSeek 密钥…', self.edit_key)
+        self.skin_action = self.menu.addAction('皮肤衣柜…', self.choose_skin)
         sizes = self.menu.addMenu('调整大小')
         group = QActionGroup(sizes)
         for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):
@@ -661,7 +650,9 @@ class Robot(QWidget):
         self.visibility_action = self.menu.addAction('隐藏小铆', self.toggle_visible)
         self.menu.addSeparator()
         self.menu.addAction('退出小铆', QApplication.quit)
-        self.tray = QSystemTrayIcon(QIcon(str(ASSETS / 'icon.png')), self)
+        icon = self.atlas.icon()
+        QApplication.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
         self.tray.setToolTip('小铆 · 像素桌宠')
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self.on_tray)

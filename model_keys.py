@@ -132,6 +132,7 @@ class KeyDialog(QDialog):
         layout.addWidget(self.warning)
         row = QHBoxLayout()
         self.remove = QPushButton('忘记密钥')
+        self.confirm_removal = False
         self.remove.setAutoDefault(False)
         self.remove.setVisible(bool(key.session or key.saved))
         self.remove.setToolTip('移除小铆的本次密钥和系统密钥环记录，环境变量不受影响')
@@ -159,7 +160,8 @@ class KeyDialog(QDialog):
         self.accept()
 
     def forget(self):
-        if self.remove.text() == '忘记密钥':
+        if not self.confirm_removal:
+            self.confirm_removal = True
             self.warn('再次点击确认，移除本次密钥和小铆自己的密钥环记录。环境变量不受影响。')
             self.remove.setText('确认移除')
             return
