@@ -19,7 +19,8 @@ class Kind(Enum):
 
 
 DAILY = (Kind.MORNING, Kind.LUNCH, Kind.DINNER, Kind.NIGHT)
-LIMITS = {'chat_minutes': (5, 240), 'work_minutes': (5, 180), 'rest_minutes': (1, 60)}
+LIMITS = {'chat_minutes': (5, 240), 'work_minutes': (5, 180), 'rest_minutes': (1, 60),
+          'reminder_level': (0, 1)}
 
 
 def read_int(prefs, name, default, low, high):
@@ -47,6 +48,7 @@ class Routine:
     quiet: bool = True
     quiet_start: int = 23 * 60 + 30
     quiet_end: int = 8 * 60
+    reminder_level: int = 0
 
     @classmethod
     def load(cls, prefs):

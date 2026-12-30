@@ -2,8 +2,8 @@
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPolygon, QRegion
-from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QPushButton, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QPushButton, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
 
 from care import DAILY, LIMITS, Kind, Routine
 from reaction_bubble import bubble_position
@@ -23,11 +23,11 @@ QPushButton#go:hover { background: #ffda92; }
 QPushButton#go:pressed { background: #f4a449; }
 QPushButton#close { background: transparent; border: none; font-size: 19px; padding: 0; }
 QPushButton#close:hover { background: #fffaf0; }
-QPushButton:focus, QSpinBox:focus, QTimeEdit:focus { border: 2px solid #12867c; }
+QPushButton:focus, QSpinBox:focus, QTimeEdit:focus, QComboBox:focus { border: 2px solid #12867c; }
 QPushButton:disabled { background: #ece9e0; color: #717f8a; }
-QSpinBox, QTimeEdit { background: #fff; border: 1px solid #778e96; border-radius: 5px;
+QSpinBox, QTimeEdit, QComboBox { background: #fff; border: 1px solid #778e96; border-radius: 5px;
                       padding: 3px 4px; min-height: 22px; }
-QSpinBox:disabled, QTimeEdit:disabled { background: #eeeae2; color: #73838a; border-color: #bcbcb5; }
+QSpinBox:disabled, QTimeEdit:disabled, QComboBox:disabled { background: #eeeae2; color: #73838a; border-color: #bcbcb5; }
 QCheckBox { font-weight: bold; spacing: 7px; }
 QCheckBox::indicator { width: 16px; height: 16px; }
 QFrame#group { border: 1px solid #bbc9c6; border-radius: 9px; background: #fffef9; }
@@ -67,6 +67,7 @@ class CareCard(QWidget):
         self.kind = None
         self.skill = False
         self.automatic = False
+        self.force = False
         self.accent = '#b5f1de'
         layout = QVBoxLayout(self)
         layout.setContentsMargins(13, 3, 10, 11)
@@ -111,11 +112,17 @@ class CareCard(QWidget):
         self.message.setText(text)
         self.setAccessibleName(f'{self.title.text()}　{text}')
 
-    def pop(self, kind, text, skill, clock, minutes, area, automatic):
+    def pop(self, kind, text, skill, clock, minutes, area, automatic, force=False):
+        """Show a reminder card, optionally centered until the user dismisses it."""
         self.conceal()
+        force = bool(force and automatic)
+        self.force = force
+        self.setWindowFlag(Qt.WindowDoesNotAcceptFocus, not force)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, not force)
+        self.setFocusPolicy(Qt.StrongFocus if force else Qt.NoFocus)
         self.avatar.setPixmap(self.parentWidget().atlas.sprite(*_clip(kind), 1, False)[0]
                               .scaled(34, 34, Qt.KeepAspectRatio, Qt.FastTransformation))
-        self.title.setText(kind.value)
+        self.title.setText(('强制提醒 · ' if force else '') + kind.value)
         self.time.setText(clock)
         self.set_message(text)
         self.next_topic.setVisible(kind is Kind.CHAT)
@@ -125,15 +132,29 @@ class CareCard(QWidget):
                          Kind.NIGHT: '晚安'}.get(kind, '知道啦'))
         self.accent = {Kind.REST: '#ffe4ad', Kind.START: '#ffe4ad',
                        Kind.NIGHT: '#dfd9ff'}.get(kind, '#b5f1de')
-        width = min(area.width(), 302)
+        if force:
+            self.accent = '#ffc4a8'
+            text = text.rstrip() + '\n请先处理这条提醒，或选择稍后提醒。'
+            self.set_message(text)
+        width = min(area.width(), 620 if force else 302)
+        if force and area.width() > 284:
+            width = min(area.width() - 32, 620)
         if width < 252:
             return False
-        height = max(130, self.message.heightForWidth(width - 28) + 93)
+        height = max(190 if force else 130,
+                     self.message.heightForWidth(width - (52 if force else 28))
+                     + (131 if force else 93))
         self.setFixedSize(width, height)
-        placement = bubble_position(self.parentWidget().geometry(), area, self.size(), QRect())
-        if not placement:
-            return False
-        if automatic and QRect(placement[0], self.size()).contains(QCursor.pos()):
+        if force:
+            point = QPoint(area.center().x() - width // 2, area.center().y() - height // 2)
+            point.setX(max(area.left(), min(point.x(), area.right() - width + 1)))
+            point.setY(max(area.top(), min(point.y(), area.bottom() - height + 1)))
+            placement = (point,)
+        else:
+            placement = bubble_position(self.parentWidget().geometry(), area, self.size(), QRect())
+            if not placement:
+                return False
+        if automatic and not force and QRect(placement[0], self.size()).contains(QCursor.pos()):
             return False
         self.kind, self.skill = kind, skill
         self.automatic = automatic
@@ -142,8 +163,18 @@ class CareCard(QWidget):
         outline = [(0, 7), (7, 0), (w-7, 0), (w, 7), (w, h-7), (w-7, h), (7, h), (0, h-7)]
         self.setMask(QRegion(QPolygon([QPoint(x, y) for x, y in outline])))
         self.show()
+        if force:
+            self.raise_()
+            self.activateWindow()
+            self.go.setFocusPolicy(Qt.StrongFocus)
+            self.go.setFocus()
+        else:
+            self.go.setFocusPolicy(Qt.NoFocus)
         self.update()
-        self.timeout.start(20000)
+        if force:
+            self.timeout.stop()
+        else:
+            self.timeout.start(20000)
         return True
 
     def paintEvent(self, event):
@@ -159,7 +190,7 @@ class CareCard(QWidget):
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if self.isVisible():
+        if self.isVisible() and not self.force:
             self.timeout.start(10000)
         super().leaveEvent(event)
 
@@ -170,6 +201,7 @@ class CareCard(QWidget):
                 self.destroy()
         self.timeout.stop()
         self.kind = None
+        self.force = False
 
 
 class CareSettings(QDialog):
@@ -249,6 +281,19 @@ class CareSettings(QDialog):
         self.idle_note = QLabel(objectName='hint')
         intervals.addWidget(self.idle_note, 3, 0, 1, 3)
 
+        strength = group()
+        strength.setColumnStretch(1, 1)
+        strength.addWidget(QLabel('提醒强度'), 0, 0)
+        level = QComboBox()
+        level.addItem('普通提醒', 0)
+        level.addItem('强制提醒 · 屏幕中央置顶', 1)
+        level.setAccessibleName('提醒强度')
+        level.setToolTip('强制提醒只用于自动提醒，会停留在当前屏幕中央直到你处理或关闭。')
+        self.fields['reminder_level'] = level
+        level.currentIndexChanged.connect(self.validate)
+        strength.addWidget(level, 0, 1)
+        strength.addWidget(QLabel('强制提醒不会阻止系统操作。', objectName='hint'), 1, 0, 1, 2)
+
         schedule = group()
         daily = option('daily', '作息关怀')
         schedule.addWidget(daily, 0, 0, 1, 2, Qt.AlignLeft)
@@ -303,6 +348,9 @@ class CareSettings(QDialog):
                 control.setChecked(value)
             elif isinstance(control, QSpinBox):
                 control.setValue(value)
+            elif isinstance(control, QComboBox):
+                index = control.findData(value)
+                control.setCurrentIndex(index if index >= 0 else 0)
             else:
                 control.setTime(QTime(value // 60, value % 60))
         self.validate()
@@ -314,6 +362,8 @@ class CareSettings(QDialog):
                 data[key] = control.isChecked()
             elif isinstance(control, QSpinBox):
                 data[key] = control.value()
+            elif isinstance(control, QComboBox):
+                data[key] = control.currentData()
             else:
                 data[key] = control.time().hour() * 60 + control.time().minute()
         return Routine(**data)
