@@ -25,7 +25,7 @@ if (-not $Python -or -not (Test-Path $Python)) {
     throw '未找到 Python。请安装 Python 3.10 或更高版本，并勾选加入 PATH。'
 }
 
-$PipOutput = & $Python -m pip install --upgrade pip pyinstaller PySide6 keyring 2>&1
+$PipOutput = & $Python -m pip install --upgrade pip pyinstaller PySide6 keyring jupyter_core 2>&1
 $PipExitCode = $LASTEXITCODE
 $PipOutput | Write-Host
 if ($PipExitCode -ne 0) { throw '安装打包依赖失败。' }
