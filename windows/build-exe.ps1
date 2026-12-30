@@ -59,7 +59,7 @@ Write-Host "已生成 $Executable"
 if (-not $SkipInstaller) {
     $Iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
     if ($null -eq $Iscc) {
-        $Portable = Join-Path $Root 'dist\小铆-像素桌宠-便携版.zip'
+        $Portable = Join-Path $Root 'dist\xiaomao-windows-portable.zip'
         Remove-Item $Portable -Force -ErrorAction SilentlyContinue
         Compress-Archive -Path (Join-Path $Root 'dist\Xiaomao') -DestinationPath $Portable
         Write-Warning '未找到 Inno Setup，已生成便携版 ZIP。需要 EXE 安装程序时安装 Inno Setup 6 后重新运行本脚本。'
@@ -75,7 +75,7 @@ if (-not $SkipInstaller) {
         $InnoOutput | Set-Content (Join-Path $Root 'inno-build.log')
         throw 'Inno Setup 安装包构建失败。'
     }
-    $Installer = Join-Path $Output '小铆-像素桌宠-安装程序.exe'
+    $Installer = Join-Path $Output 'xiaomao-windows-installer.exe'
     if (-not (Test-Path $Installer)) { throw "没有生成 $Installer" }
     Write-Host "已生成 $Installer"
 }
