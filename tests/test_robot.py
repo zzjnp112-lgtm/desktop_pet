@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
-from PySide6.QtCore import QPoint, QRect, QSettings
+from PySide6.QtCore import QPoint, QRect, QSize, QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from placement import corner, fit, place
@@ -89,11 +89,23 @@ class Sprites(unittest.TestCase):
             'https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/v0.8.3',
             '',
         )
-        with patch('robot.QMessageBox.question', return_value=QMessageBox.Yes), \
+        with patch.object(self.pet, '_show_update_message', return_value=QMessageBox.Yes), \
                 patch.object(self.pet, '_start_update_download') as start:
             self.pet.update_thread = None
             self.pet._update_checked(info)
         start.assert_called_once_with(info)
+
+    def test_update_dialog_position_prefers_above_the_pet(self):
+        self.pet.area = QRect(0, 0, 1200, 800)
+        with patch.object(self.pet, 'geometry', return_value=QRect(500, 400, 100, 100)):
+            position = self.pet._update_dialog_position(QSize(300, 180))
+        self.assertEqual(position, QPoint(399, 208))
+
+    def test_update_dialog_position_falls_below_when_pet_is_at_top(self):
+        self.pet.area = QRect(0, 0, 1200, 800)
+        with patch.object(self.pet, 'geometry', return_value=QRect(500, 10, 100, 100)):
+            position = self.pet._update_dialog_position(QSize(300, 180))
+        self.assertEqual(position, QPoint(399, 121))
 
     def test_settings_hub_reflects_saved_options(self):
         dialog = SettingsDialog(self.pet)

@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from time import monotonic
 
-from PySide6.QtCore import (QElapsedTimer, QObject, QPoint, QProcess, QRect, QSettings,
+from PySide6.QtCore import (QElapsedTimer, QObject, QPoint, QProcess, QRect, QSize, QSettings,
                             QStandardPaths, Qt, QThread, QTimer, Signal)
 from PySide6.QtGui import QActionGroup, QCursor, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
@@ -580,7 +580,8 @@ class Robot(QWidget):
     def _start_update_check(self, manual):
         if self.update_thread is not None or sys.platform != 'win32':
             if manual and sys.platform != 'win32':
-                QMessageBox.information(self, '检查更新', '远程更新只在 Windows 安装版中启用。')
+                self._show_update_message(
+                    QMessageBox.Information, '检查更新', '远程更新只在 Windows 安装版中启用。')
             return
         self.update_manual = manual
         self.update_info = None
@@ -607,15 +608,16 @@ class Robot(QWidget):
         self.update_action.setEnabled(True)
         if info is None:
             if self.update_manual:
-                QMessageBox.information(self, '检查更新', f'当前已经是最新版本 {APP_VERSION}。')
+                self._show_update_message(
+                    QMessageBox.Information, '检查更新', f'当前已经是最新版本 {APP_VERSION}。')
             return
         if not isinstance(info, UpdateInfo):
             self._update_failed('更新信息格式不正确。')
             return
         self.update_info = info
         notes = f'\n\n{info.notes}' if info.notes else ''
-        answer = QMessageBox.question(
-            self,
+        answer = self._show_update_message(
+            QMessageBox.Question,
             '发现新版本',
             f'发现小铆 {info.version}。现在下载并安装吗？{notes}',
             QMessageBox.Yes | QMessageBox.No,
@@ -660,7 +662,32 @@ class Robot(QWidget):
     def _update_failed(self, message):
         self.update_action.setEnabled(True)
         if self.update_manual or self.update_info is not None:
-            QMessageBox.warning(self, '更新失败', message)
+            self._show_update_message(QMessageBox.Warning, '更新失败', message)
+
+    def _update_dialog_position(self, size: QSize):
+        """Place an update dialog above the pet while keeping it on the work area."""
+        area = self.area
+        pet = self.geometry()
+        x = pet.center().x() - size.width() // 2
+        y = pet.top() - size.height() - 12
+        if y < area.top():
+            y = pet.bottom() + 12
+        x = max(area.left(), min(x, area.right() - size.width() + 1))
+        y = max(area.top(), min(y, area.bottom() - size.height() + 1))
+        return QPoint(x, y)
+
+    def _show_update_message(self, icon, title, text, buttons=QMessageBox.Ok, default=None):
+        """Show an update message above the pet instead of behind its frameless window."""
+        message = QMessageBox(icon, title, text, buttons, self)
+        message.setWindowFlag(Qt.Tool, True)
+        message.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        if default is not None:
+            message.setDefaultButton(default)
+        message.adjustSize()
+        message.move(self._update_dialog_position(message.size()))
+        message.raise_()
+        message.activateWindow()
+        return message.exec()
 
     def _update_thread_finished(self):
         pending = self.update_pending
