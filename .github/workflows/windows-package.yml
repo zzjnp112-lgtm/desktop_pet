@@ -37,7 +37,22 @@ jobs:
 
       - name: Build EXE and installer
         shell: pwsh
-        run: .\windows\build-exe.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Transcript -Path build.log
+          try {
+            & .\windows\build-exe.ps1
+          } finally {
+            Stop-Transcript
+          }
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomao-windows-build-log
+          path: build.log
+          if-no-files-found: warn
 
       - name: Verify package
         shell: pwsh
