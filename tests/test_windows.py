@@ -62,5 +62,20 @@ class WindowsCredentials(unittest.TestCase):
             self.assertEqual(key.resolve(), '')
 
 
+class WindowsPackaging(unittest.TestCase):
+    def test_exe_build_scripts_include_runtime_assets_and_startup_task(self):
+        root = Path(__file__).resolve().parents[1]
+        batch = (root / 'start.bat').read_text(encoding='utf-8')
+        build = (root / 'windows' / 'build-exe.ps1').read_text(encoding='utf-8')
+        installer = (root / 'windows' / 'Xiaomao.iss').read_text(encoding='utf-8')
+        self.assertIn('.venv\\Scripts\\python.exe', batch)
+        self.assertIn('--windowed', build)
+        self.assertIn('--add-data', build)
+        self.assertIn('keyring.backends.Windows', build)
+        self.assertIn('Xiaomao.exe', installer)
+        self.assertIn('{userstartup}', installer)
+        self.assertTrue((root / 'assets' / 'icon.ico').is_file())
+
+
 if __name__ == '__main__':
     unittest.main()

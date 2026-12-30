@@ -11,6 +11,7 @@
 - 增加 Windows 本地单实例锁、本地控制通道和用户应用数据目录。
 - 增加 Windows 凭据管理器中的 DeepSeek 密钥保存，以及 `start.bat` 和 `windows/install.ps1` 安装启动脚本。
 - Windows 版本不调用 X11、systemd、XScreenSaver 或 Linux Secret Service。
+- 增加 PyInstaller 和 Inno Setup 的 Windows EXE 打包脚本，输出带卸载器、开始菜单、桌面快捷方式和开机启动选项的安装程序。
 
 ## v0.7.0-rc.1
 
