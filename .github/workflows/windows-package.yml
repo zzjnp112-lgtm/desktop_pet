@@ -62,7 +62,6 @@ jobs:
           files: build.log
 
       - name: Verify package
-      - name: Verify package
         shell: pwsh
         run: |
           $installer = Get-ChildItem dist\installer\*.exe | Select-Object -First 1
