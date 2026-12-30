@@ -18,7 +18,7 @@ if (-not (Test-Path $Python)) {
     $Python = (Get-Command python.exe -ErrorAction SilentlyContinue).Source
 }
 if (-not $Python -or -not (Test-Path $Python)) {
-    throw '未找到 Python。请先运行 windows\install.ps1。'
+    throw '未找到 Python。请安装 Python 3.10 或更高版本，并勾选加入 PATH。'
 }
 
 & $Python -m pip install --upgrade pip pyinstaller PySide6 keyring
@@ -48,7 +48,12 @@ Write-Host "已生成 $Executable"
 if (-not $SkipInstaller) {
     $Iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
     if ($null -eq $Iscc) {
-        throw '未找到 Inno Setup Compiler。请安装 Inno Setup 6，并把 iscc.exe 加入 PATH，或使用 -SkipInstaller。'
+        $Portable = Join-Path $Root 'dist\小铆-像素桌宠-便携版.zip'
+        Remove-Item $Portable -Force -ErrorAction SilentlyContinue
+        Compress-Archive -Path (Join-Path $Root 'dist\Xiaomao') -DestinationPath $Portable
+        Write-Warning '未找到 Inno Setup，已生成便携版 ZIP。需要 EXE 安装程序时安装 Inno Setup 6 后重新运行本脚本。'
+        Write-Host "已生成 $Portable"
+        return
     }
     $Output = Join-Path $Root 'dist\installer'
     New-Item -ItemType Directory -Path $Output -Force | Out-Null

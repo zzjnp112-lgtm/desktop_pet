@@ -72,6 +72,7 @@ class WindowsPackaging(unittest.TestCase):
         self.assertIn('--windowed', build)
         self.assertIn('--add-data', build)
         self.assertIn('keyring.backends.Windows', build)
+        self.assertIn('Compress-Archive', build)
         self.assertIn('Xiaomao.exe', installer)
         self.assertIn('{userstartup}', installer)
         self.assertTrue((root / 'assets' / 'icon.ico').is_file())

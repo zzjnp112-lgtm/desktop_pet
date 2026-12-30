@@ -12,6 +12,7 @@
 - 增加 Windows 凭据管理器中的 DeepSeek 密钥保存，以及 `start.bat` 和 `windows/install.ps1` 安装启动脚本。
 - Windows 版本不调用 X11、systemd、XScreenSaver 或 Linux Secret Service。
 - 增加 PyInstaller 和 Inno Setup 的 Windows EXE 打包脚本，输出带卸载器、开始菜单、桌面快捷方式和开机启动选项的安装程序。
+- 简化 Windows 打包流程，直接运行 `windows\build-exe.bat` 即可自动安装依赖并生成 EXE。缺少 Inno Setup 时自动输出便携 ZIP。
 
 ## v0.7.0-rc.1
 

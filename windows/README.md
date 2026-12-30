@@ -15,15 +15,22 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 如果不希望开机启动，可以删除 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\小铆.lnk`。删除快捷方式不会删除桌面位置、皮肤或记忆本。
 
-## 生成 EXE 安装包
+## 一键生成 EXE
 
-在 Windows 机器上先运行安装脚本，再安装 Inno Setup 6 并确保 `iscc.exe` 在 PATH 中。执行下面的命令会先生成 `dist\Xiaomao\Xiaomao.exe`，再生成 `dist\installer\小铆-像素桌宠-安装程序.exe`。
+最简单的流程只需要安装 Python，然后双击 `windows\build-exe.bat`。脚本会自动创建 `.venv`、安装 PyInstaller、PySide6 和 keyring，并生成 `dist\Xiaomao\Xiaomao.exe`。
+
+没有安装 Inno Setup 时，脚本会自动生成 `dist\小铆-像素桌宠-便携版.zip`。解压这个 ZIP 后可以直接运行 `Xiaomao\Xiaomao.exe`。
+
+需要完整安装程序时，再安装 Inno Setup 6 并把 `iscc.exe` 加入 PATH，然后再次双击 `windows\build-exe.bat`。这时会额外生成 `dist\installer\小铆-像素桌宠-安装程序.exe`。安装向导使用当前用户权限，支持桌面快捷方式和登录 Windows 后自动启动。
+
+PowerShell 等价命令如下。
 
 ```powershell
+Set-ExecutionPolicy -Scope Process Bypass
 .\windows\build-exe.ps1
 ```
 
-只生成可运行的 EXE 目录而跳过安装包，可以执行 `.\windows\build-exe.ps1 -SkipInstaller`。也可以双击或在命令行运行 `windows\build-exe.bat`。安装程序使用当前用户权限，默认安装到 `%LOCALAPPDATA%\XiaomaoPet`，安装向导提供桌面快捷方式和登录 Windows 后自动启动选项。
+只生成 EXE 目录并跳过便携 ZIP 或安装程序，可以执行 `.\windows\build-exe.ps1 -SkipInstaller`。
 
 ## 启动和退出
 
