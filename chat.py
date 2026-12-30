@@ -3,14 +3,19 @@
 from collections import deque
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QGuiApplication, QPainter, QPen, QPixmap, QPolygon,
                            QTextCursor, QTextOption)
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-                               QScrollArea, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton,
+                               QScrollArea, QSizePolicy, QTextEdit, QVBoxLayout, QWidget)
 
 from chat_api import (ChatClient, ChatError, MAX_INPUT, Provider, Role, chat_profile,
                       load_skill, skill_version)
+from intents import Action, recognize, suggestion
+from local_actions import perform
+from notebook import Category
+from skill_view import drop_path
+from user_store import LocalError
 
 HISTORY = 6
 INK = '#24344e'
@@ -34,7 +39,7 @@ class Conversation:
 
 def beside(pet, area):
     """Prefer above the sprite and keep the entire panel on the same monitor."""
-    width, height = min(352, area.width()), min(354, area.height())
+    width, height = min(352, area.width()), min(392, area.height())
     size = QSize(width, height)
     middle = pet.center()
     x, y = middle.x() - width // 2, middle.y() - height // 2
@@ -54,6 +59,7 @@ def beside(pet, area):
 
 class Composer(QPlainTextEdit):
     submitted = Signal()
+    escaped = Signal()
 
     def __init__(self):
         super().__init__()
@@ -71,6 +77,10 @@ class Composer(QPlainTextEdit):
         super().inputMethodEvent(event)
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.escaped.emit()
+            event.accept()
+            return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
             if self.composing:
                 event.accept()
@@ -156,6 +166,15 @@ QFrame#services QPushButton { font-weight: bold; font-size: 12px; padding: 0px 8
 QFrame#services QPushButton:hover { background: #ffffff; }
 QFrame#services QPushButton:checked { background: #234860; color: white; }
 QFrame#services QPushButton:focus { border: 2px solid #e99d34; }
+QFrame#tools { background: #f0eee4; border-radius: 6px; }
+QFrame#tools QPushButton { font-size: 12px; color: #235258; font-weight: bold; padding: 3px 6px; }
+QFrame#tools QPushButton:hover { background: #d1f3e7; }
+QFrame#local { background: #e0f4e7; border-radius: 7px; }
+QLabel#localNote { font-size: 12px; color: #165b50; }
+QPushButton#saveNote { color: #19594f; background: #d7f6ee; font-size: 12px; }
+QMenu { background: #fffaf0; color: #24344e; border: 1px solid #718d88; padding: 5px; }
+QMenu::item { padding: 5px 14px; }
+QMenu::item:selected { background: #b7f1e1; }
 QPushButton#key { color: #095c5a; background: #d7f6ee; font-size: 12px; font-weight: bold; }
 QPushButton#key:hover { background: #a9f2dc; }
 QFrame#topic { background: #d7f6ee; border-radius: 7px; }
@@ -195,11 +214,16 @@ class ChatPanel(QWidget):
         self.background = QPixmap()
         self.tail = None
         self.prefs = robot.prefs
+        self.skills = robot.skills
+        self.setAcceptDrops(True)
         self.sessions = {api: {role: Conversation() for role in Role} for api in Provider}
         self.role = None
         self.bubbles = deque()
         self.pending = None
-        self.client = ChatClient(settings, self, provider=robot.provider, deepseek_key=robot.deepseek_key)
+        self.pending_draft = ''
+        self.auto_note = None
+        self.client = ChatClient(settings, self, provider=robot.provider, deepseek_key=robot.deepseek_key,
+                                 skills=self.skills, notebook=robot.notebook)
         self.client.partial.connect(self.update_reply)
         self.client.answered.connect(self.finish)
         self.client.failed.connect(self.error)
@@ -269,7 +293,30 @@ class ChatPanel(QWidget):
         self.key_button.clicked.connect(robot.edit_key)
         services.addWidget(self.key_button)
         layout.addLayout(services)
+        tools = QFrame(objectName='tools')
+        self.shortcuts = QHBoxLayout(tools)
+        self.shortcuts.setContentsMargins(2, 1, 2, 1)
+        self.shortcuts.setSpacing(2)
+        self.manage_button = QPushButton('导入 Skill')
+        self.manage_button.setToolTip('管理对话角色，也可以直接拖入文件或文件夹')
+        self.manage_button.clicked.connect(robot.manage_skills)
+        self.shortcuts.addWidget(self.manage_button, 2)
+        self.memory_button = QPushButton('记忆本')
+        self.memory_button.clicked.connect(robot.open_notebook)
+        self.shortcuts.addWidget(self.memory_button, 1)
+        self.examples = QPushButton('指令示例')
+        self.examples.clicked.connect(self.show_examples)
+        self.shortcuts.addWidget(self.examples, 1)
+        self.examples_menu = QMenu(self)
+        for text in ('换成海盐猫咪', '去右下角', '大一点', '打开自由散步', '打个盹', '醒醒',
+                     '每隔 45 分钟提醒我休息', '记住我喜欢茉莉花茶', '记住我每天早上跑步',
+                     '十分钟后提醒我喝水', '明天下午三点提醒我开会', '我喜欢什么？', '切到 DeepSeek'):
+            self.examples_menu.addAction(text, lambda checked=False, s=text: self.fill_example(s))
+        self.examples_menu.addSeparator()
+        self.examples_menu.addAction('按普通聊天发送当前文字', self.as_chat)
+        layout.addWidget(tools)
         self.welcome = Welcome()
+        self.welcome.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         self.update_skin(robot.atlas)
         layout.addWidget(self.welcome, 1)
         self.scroll = QScrollArea()
@@ -302,6 +349,30 @@ class ChatPanel(QWidget):
         strip.addWidget(self.drop_topic)
         self.topic_bar.hide()
         layout.addWidget(self.topic_bar)
+        self.local_bar = QFrame(objectName='local')
+        local = QHBoxLayout(self.local_bar)
+        local.setContentsMargins(8, 2, 4, 2)
+        self.local_note = QLabel(objectName='localNote')
+        self.local_note.setTextFormat(Qt.PlainText)
+        self.local_note.setWordWrap(True)
+        local.addWidget(self.local_note, 1)
+        self.close_local = QPushButton('×')
+        self.close_local.setFixedSize(24, 24)
+        self.close_local.setAccessibleName('收起本机操作结果')
+        self.close_local.clicked.connect(self.clear_local)
+        local.addWidget(self.close_local)
+        self.local_bar.hide()
+        self.reminder_key = ''
+        self.reminder_timer = QTimer(self)
+        self.reminder_timer.setSingleShot(True)
+        self.reminder_timer.setInterval(20000)
+        self.reminder_timer.timeout.connect(self.clear_local)
+        layout.addWidget(self.local_bar)
+        self.suggest = QPushButton(objectName='saveNote')
+        self.suggest.setToolTip('只记到本机，保留这条消息，稍后可以继续发送')
+        self.suggest.clicked.connect(self.save_suggestion)
+        self.suggest.hide()
+        layout.addWidget(self.suggest)
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.PlainText)
         self.notice.setStyleSheet('color: #a63728; font-size: 12px')
@@ -311,8 +382,10 @@ class ChatPanel(QWidget):
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
         self.input = Composer()
+        self.input.setAcceptDrops(False)
         self.input.submitted.connect(self.send)
-        self.input.textChanged.connect(self.refresh)
+        self.input.escaped.connect(self.dismissed)
+        self.input.textChanged.connect(self.draft_changed)
         self.send_button = QPushButton('发送', objectName='send')
         self.send_button.setFixedSize(58, 46)
         self.send_button.clicked.connect(self.send_or_stop)
@@ -324,7 +397,26 @@ class ChatPanel(QWidget):
 
     @property
     def conversations(self):
-        return self.sessions[self.client.provider]
+        threads = self.sessions[self.client.provider]
+        key = self.skills.selected or Role.SKILL
+        if key not in threads:
+            threads[key] = Conversation()
+        return {Role.XIAOMAO: threads[Role.XIAOMAO], Role.SKILL: threads[key]}
+
+    def remove_skill(self, key):
+        for api in Provider:
+            self.sessions[api].pop(key, None)
+            self.client.targets.pop((api, Role.SKILL, key), None)
+
+    def dragEnterEvent(self, event):
+        if drop_path(event) is not None:
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        path = drop_path(event)
+        if path is not None:
+            event.acceptProposedAction()
+            self.parentWidget().manage_skills(path)
 
     def update_skin(self, atlas):
         self.avatar.setPixmap(atlas.sprite('idle', 0, 1, False)[0].scaled(32, 32))
@@ -349,9 +441,10 @@ class ChatPanel(QWidget):
     def select_role(self, role):
         self.switch(self.client.provider, role)
 
-    def switch(self, provider, role):
+    def switch(self, provider, role, key=None):
         """Keep drafts, accepted topics and completed turns in their original conversation."""
-        if provider is self.client.provider and role is self.role:
+        change_skill = key is not None and key != self.skills.selected
+        if provider is self.client.provider and role is self.role and not change_skill:
             if self.isVisible():
                 self.input.setFocus()
             return
@@ -360,13 +453,19 @@ class ChatPanel(QWidget):
         elif self.input.composing:
             QGuiApplication.inputMethod().commit()
         current = self.conversations[self.role]
-        current.draft = self.pending if self.pending is not None else self.input.toPlainText()
+        current.draft = self.pending_draft if self.pending is not None else self.input.toPlainText()
         self.pending = None
+        self.pending_draft = ''
+        self.auto_note = None
         self.client.provider = provider
+        if change_skill:
+            self.skills.select(key)
         if role is not self.role:
             self.role = role
             self.prefs.setValue('chatRole', role.value)
             self.prefs.sync()
+            self.role_changed.emit()
+        elif change_skill:
             self.role_changed.emit()
         self.reset_view()
         for question, answer in self.conversations[role].exchanges():
@@ -407,40 +506,120 @@ class ChatPanel(QWidget):
         except ChatError as exc:
             config_error = exc
             directory = None
+        key = self.skills.selected
+        available = directory is not None or bool(key)
         if self.role is None:
             saved = self.prefs.value('chatRole', Role.SKILL.value)
-            self.role = Role.SKILL if directory is not None and saved == Role.SKILL.value else Role.XIAOMAO
+            self.role = Role.SKILL if available and saved == Role.SKILL.value else Role.XIAOMAO
         selected = self.role is Role.SKILL
         self.skill_note.setVisible(selected)
         self.provider_buttons[self.client.provider].setChecked(True)
+        self.update_memory()
         self.update_key()
         saved_skill = self.conversations[Role.SKILL]
-        show_roles = directory is not None or selected or bool(
+        show_roles = available or selected or bool(
             saved_skill.turns or saved_skill.draft or saved_skill.topic)
         self.roles.setVisible(show_roles)
         self.title.setVisible(not show_roles)
         self.original_button.setChecked(not selected)
         self.skill_button.setChecked(selected)
         self.input.setPlaceholderText('和 Skill 聊聊…' if selected else '和小铆说点什么…')
+        self.manage_button.setText('Skill 管理' if show_roles else '导入 Skill')
+        self.manage_button.setToolTip('管理角色，或拖入文件和文件夹')
         if config_error:
             self.profile_error('设置异常', config_error)
             return
         skill = None
         if show_roles:
             try:
-                if selected:
+                if key:
+                    entry = self.skills.read(key)
+                    title = self.manage_button.fontMetrics().elidedText(
+                        'Skill · ' + entry.name.replace('&', '&&'), Qt.ElideRight, 121)
+                    self.manage_button.setText(title)
+                    self.manage_button.setToolTip('管理或切换角色 · ' + entry.name)
+                    self.skill_button.setText('Skill ' + (entry.version or '本地'))
+                    self.skill_button.setToolTip('切到已导入的角色，发送时会附带完整角色原文')
+                    if selected:
+                        skill = entry
+                elif selected:
                     skill = load_skill(directory)
                 else:
                     self.skill_button.setText(f'Skill {skill_version(directory)}')
                     self.skill_button.setToolTip('切到独立的 Skill 对话，发送时会附带完整角色原文')
-            except ChatError as exc:
+            except (ChatError, LocalError) as exc:
                 self.skill_button.setText('Skill')
                 self.skill_button.setToolTip(str(exc))
                 if selected:
                     self.profile_error('不可用', exc)
                     return
-        self.show_request(base.lower().startswith('http://'), skill.version if skill else '',
+        self.show_request(base.lower().startswith('http://'), (skill.version or '本地') if skill else '',
                           skill.size if skill else 0, submitted=False)
+
+    def update_memory(self):
+        count = len(self.client.notebook.shared_with(self.client.provider))
+        self.memory_button.setText(f'附带 {count} 条记忆' if count else '记忆本')
+        self.memory_button.setToolTip(
+            f'发送时会将选中的 {count} 条记忆附带给 {self.client.provider.label}' if count
+            else '我的习惯、喜好和重要事情，默认只存本机')
+
+    def show_examples(self):
+        self.examples_menu.popup(self.examples.mapToGlobal(QPoint(0, self.examples.height())))
+
+    def fill_example(self, text):
+        if self.pending is not None:
+            return
+        if self.input.toPlainText():
+            self.feedback('示例 · ' + text + '。先处理当前草稿，就可以点选填入。')
+        else:
+            self.input.setPlainText(text)
+            self.input.moveCursor(QTextCursor.End)
+            self.input.setFocus()
+
+    def as_chat(self):
+        if self.pending is None and not self.input.toPlainText().startswith(('/聊 ', '/chat ')):
+            self.input.setPlainText('/聊 ' + self.input.toPlainText())
+            self.input.moveCursor(QTextCursor.End)
+        self.input.setFocus()
+
+    def clear_local(self):
+        self.reminder_timer.stop()
+        self.local_bar.hide()
+        self.local_note.clear()
+        self.reminder_key = ''
+        self.refresh()
+
+    def feedback(self, message):
+        if self.reminder_key:
+            self.clear_local()
+        self.local_note.setText(message)
+        width = max(144, self.width() - 81)
+        self.local_note.setMinimumHeight(0)
+        self.local_note.setMaximumHeight(160)
+        self.local_note.setFixedHeight(self.local_note.heightForWidth(width) + 4)
+        self.local_bar.show()
+        self.refresh()
+
+    def show_reminder(self, key, message):
+        if not self.isVisible() or self.reminder_key:
+            return False
+        self.feedback(message)
+        self.reminder_key = key
+        self.reminder_timer.start()
+        return True
+
+    def draft_changed(self):
+        self.notice.hide()
+        if not self.reminder_key:
+            self.local_bar.hide()
+            self.local_note.clear()
+        self.refresh()
+
+    def save_suggestion(self):
+        text = self.input.toPlainText().strip()
+        category = suggestion(text)
+        if category and self.pending is None:
+            self.run_local(Action('remember', (category, text, 0)), keep=True)
 
     def update_key(self):
         deepseek = self.client.provider is Provider.DEEPSEEK
@@ -520,12 +699,28 @@ class ChatPanel(QWidget):
         self.opener.setText(topic)
         self.topic_bar.setVisible(bool(topic) and not busy)
         self.welcome.setVisible(not self.bubbles)
-        self.welcome.message.setVisible(not topic)
+        self.welcome.message.setVisible(not topic and self.local_bar.isHidden())
         draft = self.input.toPlainText().strip()
+        local = False
+        if draft and not busy and len(draft) <= MAX_INPUT:
+            try:
+                local = recognize(draft) is not None
+            except LocalError:
+                local = True
+        candidate = suggestion(draft) if draft and not busy and not local else None
+        can_save = candidate and not self.client.notebook.contains(draft)
+        self.suggest.setVisible(bool(can_save))
+        if can_save:
+            auto = self.client.notebook.auto and candidate is not Category.EVENT
+            self.suggest.setText('收到答复后自动记住 · 点此立即保存' if auto
+                                 else f'＋ 记为{candidate.value}  ·  仅存本机')
+        self.examples.setEnabled(not busy)
         self.send_button.setEnabled(busy or bool(draft))
         self.clear_button.setEnabled(busy or bool(self.bubbles) or bool(draft) or bool(topic)
-                                     or self.notice.isVisible())
-        self.send_button.setText('停止' if busy else '发送')
+                                     or self.notice.isVisible() or not self.local_bar.isHidden())
+        self.send_button.setText('停止' if busy else ('执行' if local else '发送'))
+        self.send_button.setToolTip('只在本机执行，不会发送给 API' if local
+                                    else '停止接收' if busy else '发送给 ' + self.client.provider.label)
         self.input.setReadOnly(busy)
         self.status.setText('回复中…' if busy else self.idle_status)
 
@@ -562,6 +757,24 @@ class ChatPanel(QWidget):
             self.client.cancel()
             self.error('已停止，原消息已放回输入框。')
 
+    def run_local(self, action, keep=False):
+        """Do not place commands or memory results in any remote conversation."""
+        draft = self.input.toPlainText()
+        self.notice.hide()
+        if not keep:
+            self.input.setPlainText('')
+        try:
+            message = perform(self.parentWidget(), action)
+        except (LocalError, ChatError) as exc:
+            self.input.setPlainText(draft)
+            self.input.moveCursor(QTextCursor.End)
+            self.notice.setText(str(exc))
+            self.notice.show()
+        else:
+            if message:
+                self.feedback('本机 · ' + message)
+        self.refresh()
+
     def send(self):
         text = self.input.toPlainText().strip()
         if self.pending is not None or not text:
@@ -570,6 +783,27 @@ class ChatPanel(QWidget):
             self.notice.setText(f'消息太长了，请控制在 {MAX_INPUT} 字以内。')
             self.notice.show()
             return
+        try:
+            action = recognize(text)
+        except LocalError as exc:
+            self.notice.setText(str(exc))
+            self.notice.show()
+            return
+        if action is not None:
+            self.run_local(action)
+            return
+        self.auto_note = None
+        if text.startswith(('/聊 ', '/chat ')):
+            text = text.split(' ', 1)[1].strip()
+        elif text in ('/聊', '/chat'):
+            self.notice.setText('在 /聊 后加一个空格，再输入要发送的普通消息。')
+            self.notice.show()
+            return
+        elif self.client.notebook.auto and not self.client.notebook.contains(text):
+            category = suggestion(text)
+            if category in (Category.HABIT, Category.LIKE):
+                self.auto_note = category
+        self.pending_draft = self.input.toPlainText()
         self.pending = text
         self.follow = True
         self.notice.hide()
@@ -590,29 +824,45 @@ class ChatPanel(QWidget):
         conversation = self.conversations[self.role]
         conversation.turns.append((conversation.topic, self.pending, text))
         conversation.topic = ''
-        self.pending = None
+        question, self.pending = self.pending, None
+        self.pending_draft = ''
+        category, self.auto_note = self.auto_note, None
+        book = self.client.notebook
+        if category and book.auto and not book.contains(question):
+            try:
+                book.put(category, question)
+                if not self.reminder_key:
+                    self.feedback('本机 · 已自动记为' + category.value + '，可在记忆本里更改。')
+            except LocalError as exc:
+                self.notice.setText('自动记忆失败。' + str(exc))
+                self.notice.show()
         visible = sum(3 if t else 2 for t, _, _ in conversation.turns)
         while len(self.bubbles) > visible:
             self._remove(self.bubbles.popleft())
         self.refresh()
 
     def error(self, message):
+        self.auto_note = None
         self._remove(self.bubbles.pop())
         self._remove(self.bubbles.pop())
         if self.conversations[self.role].topic:
             self._remove(self.bubbles.pop())
         self.welcome.setVisible(not self.bubbles)
         self.scroll.setVisible(bool(self.bubbles))
+        self.pending = None
+        draft, self.pending_draft = self.pending_draft, ''
+        self.input.setPlainText(draft)
         self.notice.setText(message)
         self.notice.show()
-        draft, self.pending = self.pending, None
-        self.input.setPlainText(draft)
         self.input.moveCursor(QTextCursor.End)
         self.show_profile()
         self.input.setFocus()
 
     def reset_view(self):
         self.follow = True
+        self.pending_draft = ''
+        self.auto_note = None
+        self.clear_local()
         self.input.composing = False
         while self.bubbles:
             self._remove(self.bubbles.pop())
@@ -626,7 +876,9 @@ class ChatPanel(QWidget):
     def clear(self):
         self.client.cancel()
         self.pending = None
-        self.conversations[self.role] = Conversation()
+        current = self.conversations[self.role]
+        current.turns.clear()
+        current.topic = current.draft = ''
         self.reset_view()
         self.show_profile()
         self.input.setFocus()

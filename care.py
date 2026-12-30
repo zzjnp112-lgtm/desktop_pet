@@ -15,6 +15,7 @@ class Kind(Enum):
     LUNCH = '午饭'
     DINNER = '晚饭'
     NIGHT = '晚安'
+    EVENT = '重要事情'
 
 
 DAILY = (Kind.MORNING, Kind.LUNCH, Kind.DINNER, Kind.NIGHT)
@@ -221,6 +222,7 @@ TOPICS = (
     ('要不要交换一个冷笑话？我可以先来。', '要听个冷笑话不？我先来一个？'),
 )
 LINES = {
+    Kind.EVENT: ('你记下的事情到时间了。', '你让我提醒的事到点啦。'),
     Kind.MORNING: ('早呀！今天想先完成哪件小事？', '早啊兄弟，今天先干哪一件？'),
     Kind.LUNCH: ('午饭时间到！去吃点喜欢的吧。', '饭点到啦，兄弟，今天中午吃啥？'),
     Kind.DINNER: ('辛苦啦！吃顿晚饭，给自己充充电。', '到饭点了，忙完这点就去吃饭吧。'),

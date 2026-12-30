@@ -12,9 +12,13 @@ from chat import ChatPanel
 from chat_api import ChatError, Provider, Role, chat_profile
 from companion import Companion
 from emotions import Mood, Reactions, gaze_at
+from memory_view import MemoryDialog
 from model_keys import DeepSeekKey, KeyDialog
+from notebook import Notebook
 from placement import corner, dialog_position, fit, place, work_areas
 from reaction_bubble import ReactionBubble
+from skill_imports import SkillLibrary
+from skill_view import SkillDialog
 from skins import ASSETS, Atlas
 from toss import Flick, Flight
 from wardrobe import Wardrobe
@@ -36,6 +40,8 @@ class Robot(QWidget):
         self.setCursor(Qt.OpenHandCursor)
         self.prefs = prefs
         self.provider = Provider.load(prefs)
+        self.skills = SkillLibrary(prefs)
+        self.notebook = Notebook(prefs)
         self.deepseek_key = DeepSeekKey(prefs)
         self.settings_dialog = None
         self.atlas = Atlas.saved(prefs)
@@ -237,6 +243,8 @@ class Robot(QWidget):
             return self.chat.role is Role.SKILL
         if self.prefs.value('chatRole', Role.SKILL.value) != Role.SKILL.value:
             return False
+        if self.skills.selected:
+            return True
         try:
             settings = Path(self.prefs.fileName()).with_name('chat.json')
             return chat_profile(settings, self.provider)[2] is not None
@@ -396,6 +404,16 @@ class Robot(QWidget):
         if self.flight is not None:
             self.land(self.pos(), interrupted=True)
 
+    def place_at(self, point):
+        self.cancel_interaction()
+        self.catch()
+        if self.clip == 'walk':
+            self.play('idle')
+        self.anchor = fit(point, self.area, self.side)
+        self.move(self.anchor)
+        self.save()
+        self.sync_chat()
+
     def change_size(self, scale):
         self.bubble.conceal()
         self.companion.card.conceal()
@@ -404,6 +422,7 @@ class Robot(QWidget):
         offset = QPoint(self.atlas.size // 2, self.atlas.floor) * (self.scale - scale)
         proposed = self.pos() + offset
         self.scale = scale
+        self.size_actions[scale].setChecked(True)
         self.atlas.cache.clear()
         self.setFixedSize(self.side, self.side)
         self.anchor, self.area = place(proposed, self.side, self.areas)
@@ -417,6 +436,7 @@ class Robot(QWidget):
 
     def set_walking(self, enabled):
         self.auto_walk = enabled
+        self.walking_action.setChecked(enabled)
         self.anchor = self.pos()
         self.save()
         if self.clip == 'walk' or (enabled and not self.forced_nap):
@@ -440,6 +460,33 @@ class Robot(QWidget):
         self.reactions.reset_stroke()
         self.bubble.conceal()
         self.companion.card.conceal()
+
+    def open_notebook(self, **filters):
+        if self.settings_dialog is None:
+            self.open_settings(MemoryDialog(self, **filters))
+
+    def memory_changed(self):
+        if self.chat is not None:
+            self.chat.update_memory()
+            self.chat.clear_local()
+        self.companion.card.conceal()
+
+    def manage_skills(self, path=None):
+        if self.settings_dialog is None:
+            dialog = SkillDialog(self)
+            if isinstance(path, Path):
+                dialog.stage(path)
+            self.open_settings(dialog)
+
+    def choose_role(self, role, key=None):
+        self.cancel_interaction()
+        if self.chat is not None:
+            self.chat.switch(self.provider, role, key)
+        else:
+            if key is not None:
+                self.skills.select(key)
+            self.prefs.setValue('chatRole', role.value)
+            self.prefs.sync()
 
     def choose_skin(self):
         if self.settings_dialog is None:
@@ -613,7 +660,7 @@ class Robot(QWidget):
         self.walk_action = self.menu.addAction('走两步', self.stroll)
         self.sleep_action = self.menu.addAction('打个盹', self.toggle_nap)
         self.menu.addSeparator()
-        walk = self.menu.addAction('自由散步')
+        walk = self.walking_action = self.menu.addAction('自由散步')
         walk.setCheckable(True)
         walk.setChecked(self.auto_walk)
         walk.triggered.connect(self.set_walking)
@@ -637,14 +684,18 @@ class Robot(QWidget):
             self.provider_actions[api] = action
         services.addSeparator()
         self.key_action = services.addAction('设置 DeepSeek 密钥…', self.edit_key)
+        self.skills_action = self.menu.addAction('Skill 管理…', self.manage_skills)
+        self.memory_action = self.menu.addAction('记忆本…', self.open_notebook)
         self.skin_action = self.menu.addAction('皮肤衣柜…', self.choose_skin)
         sizes = self.menu.addMenu('调整大小')
+        self.size_actions = {}
         group = QActionGroup(sizes)
         for scale, label in zip(SCALES, ('迷你', '标准', '大号', '特大')):
             action = sizes.addAction(f'{label}　{scale}×')
             group.addAction(action)
             action.setCheckable(True)
             action.setChecked(self.scale == scale)
+            self.size_actions[scale] = action
             action.triggered.connect(lambda checked=False, s=scale: self.change_size(s))
         self.menu.addAction('回到主屏', self.come_home)
         self.visibility_action = self.menu.addAction('隐藏小铆', self.toggle_visible)

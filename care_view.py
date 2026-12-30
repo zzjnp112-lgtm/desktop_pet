@@ -120,7 +120,7 @@ class CareCard(QWidget):
         self.set_message(text)
         self.next_topic.setVisible(kind is Kind.CHAT)
         self.snooze.setVisible(kind is Kind.REST and automatic)
-        self.go.setText({Kind.CHAT: '聊两句', Kind.REST: f'摸鱼 {minutes} 分钟',
+        self.go.setText({Kind.CHAT: '聊两句', Kind.EVENT: '查看记忆', Kind.REST: f'摸鱼 {minutes} 分钟',
                          Kind.START: '提前结束', Kind.BACK: '回来啦',
                          Kind.NIGHT: '晚安'}.get(kind, '知道啦'))
         self.accent = {Kind.REST: '#ffe4ad', Kind.START: '#ffe4ad',

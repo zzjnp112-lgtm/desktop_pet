@@ -8,6 +8,7 @@ from care import DAILY, Kind, Lines, Schedule, minute_of_day
 from care_view import CareCard, CareSettings
 from chat_api import Role
 from idle_time import IdleTime
+from user_store import LocalError
 
 
 def short_time(ts):
@@ -27,6 +28,8 @@ class Companion(QObject):
         self.card.later.connect(self.later)
         self.card.shuffle.connect(self.shuffle)
         self.dialog = None
+        self.event_key = ''
+        self.delivered_events = set()
         self.timer = QTimer(self)
         self.timer.setInterval(5000)
         self.timer.timeout.connect(self.poll)
@@ -134,6 +137,8 @@ class Companion(QObject):
         pet = self.pet
         blocked = self.blocked()
         kind = self.schedule.tick(now, idle, blocked, self.can_invite())
+        if self.check_event(now, idle):
+            return
         if (blocked or (idle is not None and idle >= 120)
                 or (self.card.automatic and self.schedule.silent(now))):
             self.card.conceal()
@@ -146,6 +151,48 @@ class Companion(QObject):
             return
         if self.offer(kind, now, automatic=True):
             self.schedule.delivered(kind, now)
+
+    def check_event(self, now, idle):
+        """Show due notes only on an available desktop. A failed placement stays pending."""
+        pet = self.pet
+        if (not pet.isVisible() or pet.through or pet.forced_nap or self.configuring()
+                or pet.settings_dialog is not None or self.schedule.silent(now)
+                or (idle is not None and idle >= 120)):
+            return False
+        if self.card.kind is Kind.EVENT and self.card.isVisible():
+            return True
+        if (pet.menu.isVisible() or self.card.isVisible() or pet.press is not None
+                or pet.flight is not None or pet.chat_toggle.isActive() or pet.bubble.isVisible()
+                or pet.clip not in ('idle', 'walk', 'sleep')):
+            return False
+        book = pet.notebook
+        note = book.next_due(now, self.delivered_events)
+        if note is None:
+            if (pet.chat_enabled and pet.chat is not None
+                    and 0 < self.schedule.rest_until <= now.timestamp()):
+                text = self.lines.pick(Kind.BACK, pet.uses_skill())
+                if pet.chat.show_reminder('rest', '摸鱼结束\n' + text):
+                    self.schedule.delivered(Kind.BACK, now)
+                    return True
+            return False
+        if pet.chat_enabled:
+            text = note.text if len(note.text) <= 42 else note.text[:41] + '…'
+            message = '事项提醒 · ' + note.time_label() + '\n' + text
+            if pet.chat is None or not pet.chat.show_reminder(note.key, message):
+                return False
+        else:
+            text = note.text if len(note.text) <= 50 else note.text[:49] + '…'
+            if not self.card.pop(Kind.EVENT, text, False, note.time_label(), 0, pet.area, True):
+                return False
+            self.event_key = note.key
+            if pet.clip in ('walk', 'sleep'):
+                pet.play('idle')
+        try:
+            book.delivered(note)
+        except LocalError:
+            self.delivered_events.add((note.key, note.due))
+            pet.tray.setToolTip('小铆 · 提醒状态写入失败，重启后可能再次提醒。')
+        return True
 
     def offer(self, kind, now=None, automatic=False):
         """Only a user-requested preview can bypass the periodic schedule."""
@@ -177,6 +224,8 @@ class Companion(QObject):
             self.start_rest(datetime.now())
         elif kind is Kind.START:
             self.schedule.rest(datetime.now(), 0)
+        elif kind is Kind.EVENT:
+            self.pet.open_notebook(key=self.event_key)
         elif kind is not None:
             self.pet.greet()
 

@@ -12,10 +12,12 @@ from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from chat_api import ChatClient, Connection, DEEPSEEK_MODEL, PERSONA, Provider, Role, SKILL_CONTEXT
+from notebook import Category, Notebook
+from skill_imports import Imported, SkillLibrary
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -113,6 +115,40 @@ class Network(unittest.TestCase):
         self.addCleanup(mock.stop)
         os.environ['DEEPSEEK_API_KEY'] = 'other'
         self.client.provider = Provider.DEEPSEEK
+
+    def test_only_enabled_notes_and_active_skill_reach_each_service(self):
+        prefs = QSettings(str(self.client.settings.with_name('desktop.ini')), QSettings.IniFormat)
+        self.client.notebook = book = Notebook(prefs)
+        self.client.skills = skills = SkillLibrary(prefs)
+        role = Imported('星星', '虚构角色原文')
+        skills.add(role)
+        skills.select(role.key)
+        private = book.put(Category.EVENT, '私有提醒')
+        codex = book.put(Category.LIKE, '蓝色背景', shared=('codex',))
+        deepseek = book.put(Category.HABIT, '晨跑', shared=('deepseek',))
+        self.client.send([], 'first', Role.SKILL)
+        self.wait()
+        self.use_deepseek()
+        self.client.send([], 'second', Role.XIAOMAO)
+        self.wait()
+        book.remove(deepseek.key)
+        self.client.send([], 'third', Role.SKILL)
+        self.wait()
+        self.client.provider = Provider.CODEX
+        book.put(Category.LIKE, codex.text, key=codex.key, shared=())
+        self.client.send([], 'fourth', Role.XIAOMAO)
+        self.wait()
+        self.assertFalse(self.errors)
+        first, second, third, fourth = [x['instructions'] for x in self.server.requests]
+        self.assertIn(role.text, first)
+        self.assertIn(codex.text, first)
+        self.assertNotIn(deepseek.text, first)
+        self.assertIn(deepseek.text, second)
+        self.assertNotIn(codex.text, second)
+        self.assertNotIn(role.text, second)
+        self.assertEqual(third, SKILL_CONTEXT + '\n\n' + role.text)
+        self.assertEqual(fourth, PERSONA)
+        self.assertNotIn(private.text, str(self.server.requests))
 
     def test_different_paths_credentials_and_history_namespaces(self):
         self.client.send([], 'first')

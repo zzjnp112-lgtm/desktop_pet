@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 from care import Kind, Routine, Schedule, TOPICS
 from chat import HISTORY
 from chat_api import Role
+from notebook import Category, Notebook
 from robot import Robot
 
 
@@ -74,6 +75,80 @@ class CompanionTests(unittest.TestCase):
         (self.root / 'manifest.json').write_text('{"entrypoints":{"default":"SKILL.md"}}')
         (self.root / 'meta.json').write_text('{"version":"v24"}')
         (self.root / 'SKILL.md').write_text('Fictional role')
+
+    def event(self, text='开会'):
+        return self.p.notebook.put(Category.EVENT, text, due=int(self.now.timestamp()) + 1,
+                                   now=self.now)
+
+    def test_due_reminder_survives_busy_idle_quiet_and_failed_placement(self):
+        note = self.event()
+        self.p.set_through(True)
+        self.tick()
+        self.p.set_through(False)
+        self.tick(idle=300)
+        self.plan.pause(self.now)
+        self.tick()
+        self.plan.pause(self.now)
+        self.p.forced_nap = True
+        self.tick()
+        self.p.forced_nap = False
+        self.p.open_notebook()
+        self.tick()
+        self.p.settings_dialog.reject()
+        self.p.play('idle')
+        with patch.object(self.card, 'pop', return_value=False) as pop:
+            self.tick()
+            pop.assert_called_once()
+        self.assertEqual(self.p.notebook.next_due(self.now), note)
+        self.tick()
+        self.assertEqual(self.card.kind, Kind.EVENT)
+        self.assertTrue(self.card.isVisible())
+        self.assertEqual(self.card.message.text(), note.text)
+        self.assertTrue(Notebook(self.prefs).get(note.key).notified)
+        self.c.act()
+        self.assertEqual(self.p.settings_dialog.key, note.key)
+        self.p.settings_dialog.reject()
+        self.tick()
+        self.assertFalse(self.card.isVisible())
+        self.send.assert_not_called()
+
+    def test_due_events_in_open_chat_keep_the_draft_and_queue_later_reminders(self):
+        self.p.set_chat(True)
+        self.p.play('idle')
+        chat = self.p.chat
+        chat.input.setPlainText('保留这个草稿')
+        self.event('第一件事')
+        self.event('第二件事')
+        self.tick()
+        first = chat.reminder_key
+        self.assertTrue(first)
+        self.assertTrue(chat.reminder_timer.isActive())
+        self.tick()
+        self.assertEqual(first, chat.reminder_key)
+        chat.reminder_timer.timeout.emit()
+        self.assertFalse(chat.reminder_key)
+        self.tick()
+        self.assertTrue(chat.reminder_key)
+        self.assertNotEqual(first, chat.reminder_key)
+        self.assertEqual(chat.input.toPlainText(), '保留这个草稿')
+        self.assertFalse(chat.history)
+        self.assertFalse(self.p.notebook.next_due(self.now))
+        chat.close_local.click()
+        self.assertFalse(chat.reminder_timer.isActive())
+        self.send.assert_not_called()
+
+    def test_chat_rest_timer_finishes_without_hiding_the_panel(self):
+        self.p.set_chat(True)
+        self.p.play('idle')
+        self.plan.rest(self.now, 1)
+        self.tick(59)
+        self.assertFalse(self.p.chat.reminder_key)
+        self.tick(1)
+        self.assertEqual(self.p.chat.reminder_key, 'rest')
+        self.assertIn('摸鱼结束', self.p.chat.local_note.text())
+        self.assertEqual(self.plan.rest_until, 0)
+        self.assertTrue(self.p.chat.isVisible())
+        self.send.assert_not_called()
 
     def test_auto_chat_starts_offline_and_only_sends_an_accepted_topic(self):
         self.skill()

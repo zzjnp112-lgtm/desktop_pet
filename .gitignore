@@ -12,6 +12,8 @@ venv/
 
 # Private desktop settings and QA evidence
 chat.json
+memories.json
+imported-skills/
 auth.json
 skill.md
 /*-skill-portable/

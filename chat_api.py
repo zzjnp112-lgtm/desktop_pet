@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest
 
+from user_store import LocalError
+
 DEFAULT_API = 'https://api.openai.com/v1'
 DEFAULT_MODEL = 'gpt-6.3-astra'
 DEEPSEEK_API = 'https://api.deepseek.com'
@@ -319,11 +321,14 @@ class ChatClient(QObject):
     failed = Signal(str)
     requested = Signal(bool, str, int)
 
-    def __init__(self, settings, parent=None, *, provider=Provider.CODEX, deepseek_key=None):
+    def __init__(self, settings, parent=None, *, provider=Provider.CODEX, deepseek_key=None,
+                 skills=None, notebook=None):
         super().__init__(parent)
         self.settings = settings
         self.provider = provider
         self.deepseek_key = deepseek_key
+        self.skills = skills
+        self.notebook = notebook
         self.network = QNetworkAccessManager(self)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -341,18 +346,23 @@ class ChatClient(QObject):
                 api = connection(self.settings, self.provider, key)
             else:
                 api = connection(self.settings)
-            skill = load_skill(api.skill_dir) if role is Role.SKILL else None
+            key = self.skills.selected if self.skills and role is Role.SKILL else ''
+            skill = None
+            if role is Role.SKILL:
+                skill = self.skills.read(key) if key else load_skill(api.skill_dir)
             if skill is not None:
                 instructions = f'{SKILL_CONTEXT}\n\n{skill.text}'
             elif api.skill_dir is not None:
                 instructions = PERSONA
             else:
                 instructions = styled_persona(self.settings)
-        except ChatError as exc:
+            if self.notebook is not None:
+                instructions += self.notebook.instructions(self.provider)
+        except (ChatError, LocalError) as exc:
             self.failed.emit(str(exc))
             return
-        target = (api.base, api.skill_dir if role is Role.SKILL else None)
-        channel = (self.provider, role)
+        target = (api.base, api.skill_dir if role is Role.SKILL and not key else None)
+        channel = (self.provider, role, key)
         if history and self.targets.get(channel) != target:
             self.failed.emit('模型服务或角色目录已切换，请先清空当前对话。')
             return
@@ -373,8 +383,8 @@ class ChatClient(QObject):
         reply.readyRead.connect(self._read)
         reply.finished.connect(self._read)
         self.timer.start(TIMEOUT_MS)
-        self.requested.emit(api.base.lower().startswith('http://'),
-                            skill.version if skill else '', skill.size if skill else 0)
+        label = (skill.version or '本地') if skill else ''
+        self.requested.emit(api.base.lower().startswith('http://'), label, skill.size if skill else 0)
 
     def _read(self):
         reply = self.sender()
