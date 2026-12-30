@@ -68,8 +68,13 @@ if (-not $SkipInstaller) {
     }
     $Output = Join-Path $Root 'dist\installer'
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
-    & $Iscc.Source "/DSourceDir=$(Join-Path $Root 'dist\Xiaomao')" "/DOutputDir=$Output" (Join-Path $Root 'windows\Xiaomao.iss')
-    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup 安装包构建失败。' }
+    $InnoOutput = & $Iscc.Source "/DSourceDir=$(Join-Path $Root 'dist\Xiaomao')" "/DOutputDir=$Output" (Join-Path $Root 'windows\Xiaomao.iss') 2>&1
+    $InnoExitCode = $LASTEXITCODE
+    $InnoOutput | Write-Host
+    if ($InnoExitCode -ne 0) {
+        $InnoOutput | Set-Content (Join-Path $Root 'inno-build.log')
+        throw 'Inno Setup 安装包构建失败。'
+    }
     $Installer = Join-Path $Output '小铆-像素桌宠-安装程序.exe'
     if (-not (Test-Path $Installer)) { throw "没有生成 $Installer" }
     Write-Host "已生成 $Installer"

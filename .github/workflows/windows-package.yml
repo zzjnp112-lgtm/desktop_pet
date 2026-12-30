@@ -54,6 +54,7 @@ jobs:
           path: |
             build.log
             pyinstaller-build.log
+            inno-build.log
           if-no-files-found: warn
 
       - name: Publish diagnostic log
