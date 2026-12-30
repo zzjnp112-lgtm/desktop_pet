@@ -1,0 +1,63 @@
+name: Windows package
+
+on:
+  push:
+    branches: [windows]
+    tags: ['v*-windows*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress --yes
+          $env:Path += ';C:\Program Files (x86)\Inno Setup 6'
+          "C:\Program Files (x86)\Inno Setup 6" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      - name: Build EXE and installer
+        shell: pwsh
+        run: .\windows\build-exe.ps1
+
+      - name: Verify package
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist\installer\*.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw '安装程序没有生成。' }
+          $portable = Join-Path $PWD 'dist\小铆-像素桌宠-便携版.zip'
+          if (-not (Test-Path $portable)) {
+            Compress-Archive -Path (Join-Path $PWD 'dist\Xiaomao') -DestinationPath $portable
+          }
+          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
+          Get-FileHash $portable -Algorithm SHA256 | Format-List
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomao-windows-package
+          path: |
+            dist/installer/*.exe
+            dist/小铆-像素桌宠-便携版.zip
+          if-no-files-found: error
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/installer/*.exe
+            dist/小铆-像素桌宠-便携版.zip
