@@ -1,5 +1,12 @@
 # 版本记录
 
+## v0.8.1
+
+- 增加 Windows 托盘菜单的更新检查和每日后台检查。
+- 从 GitHub Releases 清单下载并校验安装程序的 SHA-256。
+- Windows 打包流程增加 `checksums.txt` 和 `update.json`。
+- 更新安装程序会先关闭正在运行的小铆，再替换应用文件。
+
 ## v0.8.0-rc.1
 
 - 支持导入并切换 Markdown、Skill 文件、ZIP 包或含 `SKILL.md` 的文件夹。

@@ -1,5 +1,6 @@
 param(
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [string]$Version = '0.8.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,7 +69,7 @@ if (-not $SkipInstaller) {
     }
     $Output = Join-Path $Root 'dist\installer'
     New-Item -ItemType Directory -Path $Output -Force | Out-Null
-    $InnoOutput = & $Iscc.Source "/DSourceDir=$(Join-Path $Root 'dist\Xiaomao')" "/DOutputDir=$Output" (Join-Path $Root 'windows\Xiaomao.iss') 2>&1
+    $InnoOutput = & $Iscc.Source "/DAppVersion=$Version" "/DSourceDir=$(Join-Path $Root 'dist\Xiaomao')" "/DOutputDir=$Output" (Join-Path $Root 'windows\Xiaomao.iss') 2>&1
     $InnoExitCode = $LASTEXITCODE
     $InnoOutput | Write-Host
     if ($InnoExitCode -ne 0) {

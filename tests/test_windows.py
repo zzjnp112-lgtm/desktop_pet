@@ -68,13 +68,18 @@ class WindowsPackaging(unittest.TestCase):
         batch = (root / 'start.bat').read_text(encoding='utf-8')
         build = (root / 'windows' / 'build-exe.ps1').read_text(encoding='utf-8')
         installer = (root / 'windows' / 'Xiaomao.iss').read_text(encoding='utf-8')
+        workflow = (root / '.github' / 'workflows' / 'windows-package.yml').read_text(encoding='utf-8')
         self.assertIn('.venv\\Scripts\\python.exe', batch)
         self.assertIn('--windowed', build)
         self.assertIn('--add-data', build)
         self.assertIn('keyring.backends.Windows', build)
+        self.assertIn('/DAppVersion=$Version', build)
         self.assertIn('Compress-Archive', build)
         self.assertIn('Xiaomao.exe', installer)
         self.assertIn('{userstartup}', installer)
+        self.assertIn('CloseApplications=yes', installer)
+        self.assertIn('update.json', workflow)
+        self.assertIn('checksums.txt', workflow)
         self.assertTrue((root / 'assets' / 'icon.ico').is_file())
 
 

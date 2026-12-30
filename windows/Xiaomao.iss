@@ -1,4 +1,6 @@
-#define MyAppVersion "0.8.0-rc.1"
+#ifndef AppVersion
+  #define AppVersion "0.8.1"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist\Xiaomao"
 #endif
@@ -9,7 +11,7 @@
 [Setup]
 AppId={{B6F1D7C7-8D28-4DB8-BB5A-8A6B74D7C2A1}
 AppName=小铆像素桌宠
-AppVersion={#MyAppVersion}
+AppVersion={#AppVersion}
 AppPublisher=zzjnp112-lgtm
 DefaultDirName={localappdata}\XiaomaoPet
 DefaultGroupName=小铆像素桌宠
@@ -24,6 +26,9 @@ UninstallDisplayIcon={app}\Xiaomao.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+CloseApplications=yes
+CloseApplicationsFilter=Xiaomao.exe
+RestartApplications=no
 
 
 [Tasks]

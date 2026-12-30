@@ -2,8 +2,7 @@ name: Windows package
 
 on:
   push:
-    tags: ['v*-windows*']
-  workflow_dispatch:
+    tags: ['v*']
 
 permissions:
   contents: write
@@ -39,9 +38,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $Version = $env:GITHUB_REF_NAME -replace '^v', '' -replace '-windows.*$', ''
+          if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "无效发布版本 $Version" }
+          $SourceVersion = (Select-String -Path version.py -Pattern "APP_VERSION = '([^']+)'" |
+            Select-Object -First 1).Matches.Groups[1].Value
+          if ($SourceVersion -ne $Version) { throw "version.py 是 $SourceVersion，发布版本是 $Version" }
           Start-Transcript -Path build.log
           try {
-            & .\windows\build-exe.ps1
+            & .\windows\build-exe.ps1 -Version $Version
           } finally {
             Stop-Transcript
           }
@@ -66,8 +70,22 @@ jobs:
           if (-not (Test-Path $portable)) {
             Compress-Archive -Path (Join-Path $PWD 'dist\Xiaomao') -DestinationPath $portable
           }
-          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
-          Get-FileHash $portable -Algorithm SHA256 | Format-List
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', '' -replace '-windows.*$', ''
+          $installerHash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$installerHash  xiaomao-windows-installer.exe`n$portableHash  xiaomao-windows-portable.zip" |
+            Set-Content dist\checksums.txt -Encoding ascii
+          $manifest = [ordered]@{
+            version = $version
+            installer = "https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/$tag/xiaomao-windows-installer.exe"
+            sha256 = $installerHash
+            release = "https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/$tag"
+            notes = "小铆 Windows $version"
+          } | ConvertTo-Json -Compress
+          $manifest | Set-Content dist\update.json -Encoding utf8
+          Get-Content dist\checksums.txt
+          Get-Content dist\update.json
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -76,6 +94,8 @@ jobs:
           path: |
             dist/installer/xiaomao-windows-installer.exe
             dist/xiaomao-windows-portable.zip
+            dist/checksums.txt
+            dist/update.json
           if-no-files-found: error
 
       - name: Publish tagged release
@@ -86,3 +106,5 @@ jobs:
           files: |
             dist/installer/xiaomao-windows-installer.exe
             dist/xiaomao-windows-portable.zip
+            dist/checksums.txt
+            dist/update.json

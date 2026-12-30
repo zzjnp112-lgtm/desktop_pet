@@ -20,7 +20,7 @@ Windows 10 和 Windows 11 用户请在 PowerShell 中运行 `Set-ExecutionPolicy
 
 Windows 使用用户应用数据目录保存桌面位置、皮肤、记忆本和导入的 Skill。程序不依赖 X11、systemd 或 Linux Secret Service。Windows 上暂时无法取得系统键鼠空闲秒数时，陪伴计时按程序运行时间计算。
 
-Windows 最简单的打包入口是双击 `windows\build-exe.bat`。没有 Inno Setup 时会生成可直接解压运行的便携 ZIP。安装 Inno Setup 6 并再次运行同一个入口后，会额外生成 `dist\installer\小铆-像素桌宠-安装程序.exe`。
+Windows 最简单的打包入口是双击 `windows\build-exe.bat`。没有 Inno Setup 时会生成可直接解压运行的便携 ZIP。安装 Inno Setup 6 并再次运行同一个入口后，会额外生成 `dist\installer\xiaomao-windows-installer.exe`。
 
 如果使用压缩包，进入解压后的 `desktop-pet` 目录，运行 `sh start.sh` 即可。缺少 PySide6 时，先在项目目录创建并激活虚拟环境，安装依赖后再启动。
 

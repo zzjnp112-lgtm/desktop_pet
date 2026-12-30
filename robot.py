@@ -1,12 +1,15 @@
 """The desktop robot, its pixel masks, gestures, and low-frequency animation clock."""
 
 import random
+from datetime import date
 from pathlib import Path
+import sys
 from time import monotonic
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QSettings, Qt, QTimer
+from PySide6.QtCore import (QElapsedTimer, QObject, QPoint, QProcess, QRect, QSettings,
+                            QStandardPaths, Qt, QThread, QTimer, Signal)
 from PySide6.QtGui import QActionGroup, QCursor, QPainter
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
 from chat_api import ChatError, Provider, Role, chat_profile
@@ -21,9 +24,42 @@ from skill_imports import SkillLibrary
 from skill_view import SkillDialog
 from skins import ASSETS, Atlas
 from toss import Flick, Flight
+from updates import UpdateError, UpdateInfo, check_for_update, download_installer
+from version import APP_VERSION
 from wardrobe import Wardrobe
 
 SCALES = (2, 3, 4, 5)
+
+
+class UpdateCheckTask(QObject):
+    """Run a release manifest request away from the Qt event loop."""
+
+    checked = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            self.checked.emit(check_for_update())
+        except UpdateError as error:
+            self.failed.emit(str(error))
+
+
+class UpdateDownloadTask(QObject):
+    """Download and verify a release installer away from the Qt event loop."""
+
+    downloaded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, info, directory):
+        super().__init__()
+        self.info = info
+        self.directory = directory
+
+    def run(self):
+        try:
+            self.downloaded.emit(str(download_installer(self.info, self.directory)))
+        except (UpdateError, OSError, ValueError) as error:
+            self.failed.emit(str(error))
 
 
 class Robot(QWidget):
@@ -91,6 +127,14 @@ class Robot(QWidget):
         self.layout_timer = QTimer(self)
         self.layout_timer.setSingleShot(True)
         self.layout_timer.timeout.connect(self.relocate)
+        self.update_timer = QTimer(self)
+        self.update_timer.setSingleShot(True)
+        self.update_timer.timeout.connect(self.check_updates_background)
+        self.update_thread = None
+        self.update_task = None
+        self.update_info = None
+        self.update_manual = False
+        self.update_pending = None
         app = QApplication.instance()
         for screen in app.screens():
             self.watch_screen(screen)
@@ -98,6 +142,8 @@ class Robot(QWidget):
         app.screenRemoved.connect(self.layout_changed)
         app.primaryScreenChanged.connect(self.layout_changed)
         self.create_controls()
+        if sys.platform == 'win32':
+            self.update_timer.start(30000)
         self.play('wave')
 
     @property
@@ -494,6 +540,107 @@ class Robot(QWidget):
             dialog.preview.connect(self.wear)
             self.open_settings(dialog)
 
+    def check_updates(self):
+        """Check the release manifest and offer a verified Windows installer."""
+        self._start_update_check(True)
+
+    def check_updates_background(self):
+        """Check once per day without interrupting normal desktop-pet use."""
+        today = date.today().isoformat()
+        if self.prefs.value('lastUpdateCheck', '') == today:
+            return
+        self.prefs.setValue('lastUpdateCheck', today)
+        self.prefs.sync()
+        self._start_update_check(False)
+
+    def _start_update_check(self, manual):
+        if self.update_thread is not None or sys.platform != 'win32':
+            if manual and sys.platform != 'win32':
+                QMessageBox.information(self, '检查更新', '远程更新只在 Windows 安装版中启用。')
+            return
+        self.update_manual = manual
+        self.update_info = None
+        self.update_action.setEnabled(False)
+        thread = QThread(self)
+        task = UpdateCheckTask()
+        task.moveToThread(thread)
+        thread.started.connect(task.run)
+        task.checked.connect(self._update_checked)
+        task.failed.connect(self._update_failed)
+        task.checked.connect(thread.quit)
+        task.failed.connect(thread.quit)
+        thread.finished.connect(task.deleteLater)
+        thread.finished.connect(self._update_thread_finished)
+        thread.finished.connect(thread.deleteLater)
+        self.update_thread = thread
+        self.update_task = task
+        thread.start()
+
+    def _update_checked(self, info):
+        self.update_action.setEnabled(True)
+        if info is None:
+            if self.update_manual:
+                QMessageBox.information(self, '检查更新', f'当前已经是最新版本 {APP_VERSION}。')
+            return
+        if not isinstance(info, UpdateInfo):
+            self._update_failed('更新信息格式不正确。')
+            return
+        self.update_info = info
+        notes = f'\n\n{info.notes}' if info.notes else ''
+        answer = QMessageBox.question(
+            self,
+            '发现新版本',
+            f'发现小铆 {info.version}。现在下载并安装吗？{notes}',
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if answer == QMessageBox.Yes:
+            self.update_pending = info
+            if self.update_thread is not None:
+                self.update_thread.quit()
+
+    def _start_update_download(self, info):
+        if self.update_thread is not None:
+            return
+        self.update_action.setEnabled(False)
+        root = QStandardPaths.writableLocation(QStandardPaths.TempLocation)
+        directory = Path(root or Path.home()) / 'xiaomao-pet-updates'
+        thread = QThread(self)
+        task = UpdateDownloadTask(info, directory)
+        task.moveToThread(thread)
+        thread.started.connect(task.run)
+        task.downloaded.connect(self._update_downloaded)
+        task.failed.connect(self._update_failed)
+        task.downloaded.connect(thread.quit)
+        task.failed.connect(thread.quit)
+        thread.finished.connect(task.deleteLater)
+        thread.finished.connect(self._update_thread_finished)
+        thread.finished.connect(thread.deleteLater)
+        self.update_thread = thread
+        self.update_task = task
+        thread.start()
+
+    def _update_downloaded(self, path):
+        self.update_action.setEnabled(True)
+        if not QProcess.startDetached(path, []):
+            self._update_failed('无法启动安装程序，请从下载目录手动运行。')
+            return
+        self.save()
+        QApplication.quit()
+
+    def _update_failed(self, message):
+        self.update_action.setEnabled(True)
+        if self.update_manual or self.update_info is not None:
+            QMessageBox.warning(self, '更新失败', message)
+
+    def _update_thread_finished(self):
+        pending = self.update_pending
+        self.update_pending = None
+        self.update_thread = None
+        self.update_task = None
+        if pending is not None:
+            self._start_update_download(pending)
+
     def wear(self, atlas):
         if self.atlas is atlas:
             return
@@ -687,6 +834,7 @@ class Robot(QWidget):
         self.skills_action = self.menu.addAction('Skill 管理…', self.manage_skills)
         self.memory_action = self.menu.addAction('记忆本…', self.open_notebook)
         self.skin_action = self.menu.addAction('皮肤衣柜…', self.choose_skin)
+        self.update_action = self.menu.addAction('检查更新…', self.check_updates)
         sizes = self.menu.addMenu('调整大小')
         self.size_actions = {}
         group = QActionGroup(sizes)
