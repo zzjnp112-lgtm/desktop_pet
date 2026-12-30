@@ -1,6 +1,6 @@
 param(
     [switch]$SkipInstaller,
-    [string]$Version = '0.8.1'
+    [string]$Version = '0.8.2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +56,29 @@ if ($PyInstallerExitCode -ne 0) {
 $Executable = Join-Path $Root 'dist\Xiaomao\Xiaomao.exe'
 if (-not (Test-Path $Executable)) { throw "没有生成 $Executable" }
 Write-Host "已生成 $Executable"
+
+$UninstallerArgs = @(
+    '--noconfirm',
+    '--clean',
+    '--onefile',
+    '--windowed',
+    '--name', 'XiaomaoUninstall',
+    '--icon', (Join-Path $Root 'assets\icon.ico'),
+    'windows\uninstall.py'
+)
+$UninstallerOutput = & $Python -m PyInstaller @UninstallerArgs 2>&1
+$UninstallerExitCode = $LASTEXITCODE
+$UninstallerOutput | Write-Host
+if ($UninstallerExitCode -ne 0) {
+    $UninstallerOutput | Set-Content (Join-Path $Root 'uninstaller-build.log')
+    throw '卸载程序构建失败。'
+}
+$BuiltUninstaller = Join-Path $Root 'dist\XiaomaoUninstall.exe'
+if (-not (Test-Path $BuiltUninstaller)) { throw "没有生成 $BuiltUninstaller" }
+Copy-Item $BuiltUninstaller (Join-Path $Root 'dist\Xiaomao\XiaomaoUninstall.exe') -Force
+New-Item -ItemType Directory -Path (Join-Path $Root 'dist\uninstaller') -Force | Out-Null
+Copy-Item $BuiltUninstaller (Join-Path $Root 'dist\uninstaller\XiaomaoUninstall.exe') -Force
+Write-Host "已生成 $BuiltUninstaller"
 
 if (-not $SkipInstaller) {
     $Iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue

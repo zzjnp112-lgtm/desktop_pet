@@ -33,6 +33,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 便携版也能使用「检查更新」发现新版本，但更新会启动安装程序。需要继续使用便携版时，请从 Release 下载新的 ZIP 并替换旧目录。
 
+每个 Windows Release 还会提供 `XiaomaoUninstall.exe`。运行它会自动查找当前用户的小铆安装目录并启动卸载程序。找不到安装目录时，可以从 Windows 设置的「应用」页面卸载。
+
 PowerShell 等价命令如下。
 
 ```powershell

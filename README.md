@@ -22,6 +22,8 @@ Windows 使用用户应用数据目录保存桌面位置、皮肤、记忆本和
 
 Windows 最简单的打包入口是双击 `windows\build-exe.bat`。没有 Inno Setup 时会生成可直接解压运行的便携 ZIP。安装 Inno Setup 6 并再次运行同一个入口后，会额外生成 `dist\installer\xiaomao-windows-installer.exe`。
 
+Windows Release 同时提供 `XiaomaoUninstall.exe`，运行后会自动查找并启动小铆的卸载程序。
+
 如果使用压缩包，进入解压后的 `desktop-pet` 目录，运行 `sh start.sh` 即可。缺少 PySide6 时，先在项目目录创建并激活虚拟环境，安装依赖后再启动。
 
 ```sh

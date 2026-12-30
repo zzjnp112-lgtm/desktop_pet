@@ -59,6 +59,7 @@ jobs:
             build.log
             pyinstaller-build.log
             inno-build.log
+            uninstaller-build.log
           if-no-files-found: warn
 
       - name: Verify package
@@ -66,6 +67,8 @@ jobs:
         run: |
           $installer = Get-ChildItem dist\installer\*.exe | Select-Object -First 1
           if ($null -eq $installer) { throw '安装程序没有生成。' }
+          $uninstaller = Join-Path $PWD 'dist\uninstaller\XiaomaoUninstall.exe'
+          if (-not (Test-Path $uninstaller)) { throw '卸载程序没有生成。' }
           $portable = Join-Path $PWD 'dist\xiaomao-windows-portable.zip'
           if (-not (Test-Path $portable)) {
             Compress-Archive -Path (Join-Path $PWD 'dist\Xiaomao') -DestinationPath $portable
@@ -74,7 +77,8 @@ jobs:
           $version = $tag -replace '^v', '' -replace '-windows.*$', ''
           $installerHash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $portableHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$installerHash  xiaomao-windows-installer.exe`n$portableHash  xiaomao-windows-portable.zip" |
+          $uninstallerHash = (Get-FileHash $uninstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$installerHash  xiaomao-windows-installer.exe`n$portableHash  xiaomao-windows-portable.zip`n$uninstallerHash  XiaomaoUninstall.exe" |
             Set-Content dist\checksums.txt -Encoding ascii
           $manifest = [ordered]@{
             version = $version
@@ -94,6 +98,7 @@ jobs:
           path: |
             dist/installer/xiaomao-windows-installer.exe
             dist/xiaomao-windows-portable.zip
+            dist/uninstaller/XiaomaoUninstall.exe
             dist/checksums.txt
             dist/update.json
           if-no-files-found: error
@@ -106,5 +111,6 @@ jobs:
           files: |
             dist/installer/xiaomao-windows-installer.exe
             dist/xiaomao-windows-portable.zip
+            dist/uninstaller/XiaomaoUninstall.exe
             dist/checksums.txt
             dist/update.json
