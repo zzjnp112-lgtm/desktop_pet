@@ -20,6 +20,7 @@ from model_keys import DeepSeekKey, KeyDialog
 from notebook import Notebook
 from placement import corner, dialog_position, fit, place, work_areas
 from reaction_bubble import ReactionBubble
+from settings_view import SettingsDialog
 from skill_imports import SkillLibrary
 from skill_view import SkillDialog
 from skins import ASSETS, Atlas
@@ -540,6 +541,29 @@ class Robot(QWidget):
             dialog.preview.connect(self.wear)
             self.open_settings(dialog)
 
+    def open_preferences(self):
+        """Open the common settings hub, or leave an existing dialog alone."""
+        if self.settings_dialog is not None:
+            return
+        dialog = SettingsDialog(self)
+        dialog.request.connect(lambda name, current=dialog:
+                               self._open_from_preferences(current, name))
+        self.open_settings(dialog)
+
+    def _open_from_preferences(self, dialog, name):
+        actions = {
+            'edit_key': self.edit_key,
+            'manage_skills': self.manage_skills,
+            'open_notebook': self.open_notebook,
+            'choose_skin': self.choose_skin,
+            'check_updates': self.check_updates,
+        }
+        action = actions.get(name)
+        if action is None or self.settings_dialog is not dialog:
+            return
+        dialog.accept()
+        QTimer.singleShot(0, action)
+
     def check_updates(self):
         """Check the release manifest and offer a verified Windows installer."""
         self._start_update_check(True)
@@ -823,6 +847,7 @@ class Robot(QWidget):
         self.bubble_action.setCheckable(True)
         self.bubble_action.setChecked(self.prefs.value('reactionBubbles', True, type=bool))
         self.bubble_action.triggered.connect(self.set_bubbles)
+        self.settings_action = self.menu.addAction('设置中心…', self.open_preferences)
         self.companion = Companion(self)
         services = self.menu.addMenu('聊天 API')
         self.provider_actions = {}

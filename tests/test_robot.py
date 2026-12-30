@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from placement import corner, fit, place
 from robot import Atlas, Robot, SCALES, UpdateInfo
+from settings_view import SettingsDialog
 
 
 class Screens(unittest.TestCase):
@@ -93,6 +94,16 @@ class Sprites(unittest.TestCase):
             self.pet.update_thread = None
             self.pet._update_checked(info)
         start.assert_called_once_with(info)
+
+    def test_settings_hub_reflects_saved_options(self):
+        dialog = SettingsDialog(self.pet)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.chat.isChecked(), self.pet.chat_enabled)
+        self.assertEqual(dialog.walk.isChecked(), self.pet.auto_walk)
+        self.assertEqual(dialog.bubbles.isChecked(),
+                         self.prefs.value('reactionBubbles', True, type=bool))
+        self.assertEqual(dialog.scale.currentData(), self.pet.scale)
+        self.assertEqual(dialog.provider.currentData(), self.pet.provider)
 
     def test_gesture_and_forced_sleep(self):
         p = self.pet

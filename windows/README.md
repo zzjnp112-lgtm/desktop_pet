@@ -29,7 +29,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 更新信息来自仓库的 `update.json`。客户端只接受本仓库 Releases 地址的安装程序，下载完成后会核对 `sha256`，校验成功才启动安装程序。安装程序会关闭旧的小铆并更新同一个安装目录，用户的皮肤、记忆、聊天配置和开机启动设置保留在用户数据目录中。
 
-发布新版本时，先更新根目录 `version.py` 的 `APP_VERSION`，再创建同版本的 `v<版本号>` 标签。Windows 工作流会生成安装程序、便携版、`checksums.txt` 和 `update.json`，并把它们上传到 Release。版本号必须使用 `major.minor.patch`，例如 `0.8.3`。
+发布新版本时，先更新根目录 `version.py` 的 `APP_VERSION`，再创建同版本的 `v<版本号>` 标签。Windows 工作流会生成安装程序、便携版、`checksums.txt` 和 `update.json`，并把它们上传到 Release。版本号必须使用 `major.minor.patch`，例如 `0.9.0`。
 
 便携版也能使用「检查更新」发现新版本，但更新会启动安装程序。需要继续使用便携版时，请从 Release 下载新的 ZIP 并替换旧目录。
 
