@@ -1,0 +1,100 @@
+"""A compact settings hub for the desktop pet's frequently used options."""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGroupBox,
+                               QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+
+from care_view import STYLE
+from chat_api import Provider
+
+
+class SettingsDialog(QDialog):
+    """Expose common pet preferences and links to the existing management dialogs."""
+
+    request = Signal(str)
+
+    def __init__(self, pet):
+        super().__init__(pet, Qt.Tool | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
+        self.pet = pet
+        self.setWindowTitle('小铆 · 设置中心')
+        self.setStyleSheet(STYLE)
+        self.setMinimumWidth(430)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 15, 16, 15)
+        layout.setSpacing(10)
+        heading = QLabel('把常用选项放在一起，修改会立即生效。', objectName='hint')
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+
+        basic = QGroupBox('基础行为')
+        basic_form = QFormLayout(basic)
+        basic_form.setContentsMargins(12, 10, 12, 10)
+        basic_form.setVerticalSpacing(8)
+        self.chat = QCheckBox('显示对话框')
+        self.chat.setChecked(pet.chat_enabled)
+        self.chat.toggled.connect(pet.set_chat)
+        basic_form.addRow(self.chat)
+        self.walk = QCheckBox('自由散步')
+        self.walk.setChecked(pet.auto_walk)
+        self.walk.toggled.connect(pet.set_walking)
+        basic_form.addRow(self.walk)
+        self.bubbles = QCheckBox('互动气泡')
+        self.bubbles.setChecked(pet.prefs.value('reactionBubbles', True, type=bool))
+        self.bubbles.toggled.connect(pet.set_bubbles)
+        basic_form.addRow(self.bubbles)
+        self.scale = QComboBox()
+        for value, label in zip((2, 3, 4, 5), ('迷你', '标准', '大号', '特大')):
+            self.scale.addItem(f'{label}　{value}×', value)
+        self.scale.setCurrentIndex(max(0, self.scale.findData(pet.scale)))
+        self.scale.currentIndexChanged.connect(self._scale_changed)
+        basic_form.addRow('桌宠大小', self.scale)
+        layout.addWidget(basic)
+
+        chat = QGroupBox('聊天 API')
+        chat_form = QFormLayout(chat)
+        chat_form.setContentsMargins(12, 10, 12, 10)
+        chat_form.setVerticalSpacing(8)
+        self.provider = QComboBox()
+        for provider in Provider:
+            self.provider.addItem(provider.label, provider)
+        self.provider.setCurrentIndex(max(0, self.provider.findData(pet.provider)))
+        self.provider.currentIndexChanged.connect(self._provider_changed)
+        chat_form.addRow('当前服务', self.provider)
+        api_row = QHBoxLayout()
+        api_row.setContentsMargins(0, 0, 0, 0)
+        for label, target in (
+                ('密钥设置…', 'edit_key'), ('Skill 管理…', 'manage_skills')):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
+            api_row.addWidget(button)
+        chat_form.addRow(api_row)
+        layout.addWidget(chat)
+
+        management = QGroupBox('管理')
+        management_row = QHBoxLayout(management)
+        management_row.setContentsMargins(12, 10, 12, 10)
+        for label, target in (
+                ('记忆本…', 'open_notebook'), ('皮肤衣柜…', 'choose_skin')):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
+            management_row.addWidget(button)
+        layout.addWidget(management)
+
+        footer = QHBoxLayout()
+        footer.addStretch()
+        close = QPushButton('完成', objectName='go')
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        footer.addWidget(close)
+        layout.addLayout(footer)
+
+    def _scale_changed(self, index):
+        value = self.scale.itemData(index)
+        if isinstance(value, int) and value != self.pet.scale:
+            self.pet.change_size(value)
+
+    def _provider_changed(self, index):
+        provider = self.provider.itemData(index)
+        if isinstance(provider, Provider) and provider is not self.pet.provider:
+            self.pet.select_provider(provider)
