@@ -647,8 +647,8 @@ class Robot(QWidget):
         if not path:
             return
         try:
-            count = restore_backup(self.prefs, path)
             self.prefs.sync()
+            count = restore_backup(self.prefs, path)
         except (LocalError, OSError) as error:
             QMessageBox.warning(self, '导入失败', str(error))
             return
