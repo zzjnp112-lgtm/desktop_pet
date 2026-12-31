@@ -1,11 +1,38 @@
 param(
     [switch]$SkipInstaller,
-    [string]$Version = '0.9.2'
+    [string]$Version = '0.9.3',
+    [string]$SigningCertificate = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
+$SigningPassword = $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD
+$SigningEnabled = -not [string]::IsNullOrWhiteSpace($SigningCertificate)
+if ($SigningEnabled -and [string]::IsNullOrWhiteSpace($SigningPassword)) {
+    throw '配置了签名证书，但缺少 WINDOWS_SIGNING_CERTIFICATE_PASSWORD。'
+}
+
+function Find-SignTool {
+    $command = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $programFilesX86 = ${env:ProgramFiles(x86)}
+    $candidates = Get-ChildItem "$programFilesX86\Windows Kits\10\bin\*\x64\signtool.exe" `
+        -ErrorAction SilentlyContinue | Sort-Object FullName
+    if ($candidates) { return $candidates[-1].FullName }
+    throw '启用了代码签名，但没有找到 signtool.exe。'
+}
+
+$SignTool = if ($SigningEnabled) { Find-SignTool } else { '' }
+
+function Sign-Executable {
+    param([string]$Path)
+    if (-not $SigningEnabled) { return }
+    & $SignTool sign /fd SHA256 /f $SigningCertificate /p $SigningPassword `
+        /tr 'http://timestamp.digicert.com' /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) { throw "代码签名失败：$Path" }
+    Write-Host "已签名 $Path"
+}
 
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
 if (-not (Test-Path $Python)) {
@@ -55,6 +82,7 @@ if ($PyInstallerExitCode -ne 0) {
 
 $Executable = Join-Path $Root 'dist\Xiaomao\Xiaomao.exe'
 if (-not (Test-Path $Executable)) { throw "没有生成 $Executable" }
+Sign-Executable $Executable
 Write-Host "已生成 $Executable"
 
 $UninstallerArgs = @(
@@ -75,6 +103,7 @@ if ($UninstallerExitCode -ne 0) {
 }
 $BuiltUninstaller = Join-Path $Root 'dist\XiaomaoUninstall.exe'
 if (-not (Test-Path $BuiltUninstaller)) { throw "没有生成 $BuiltUninstaller" }
+Sign-Executable $BuiltUninstaller
 Copy-Item $BuiltUninstaller (Join-Path $Root 'dist\Xiaomao\XiaomaoUninstall.exe') -Force
 New-Item -ItemType Directory -Path (Join-Path $Root 'dist\uninstaller') -Force | Out-Null
 Copy-Item $BuiltUninstaller (Join-Path $Root 'dist\uninstaller\XiaomaoUninstall.exe') -Force
@@ -101,5 +130,6 @@ if (-not $SkipInstaller) {
     }
     $Installer = Join-Path $Output 'xiaomao-windows-installer.exe'
     if (-not (Test-Path $Installer)) { throw "没有生成 $Installer" }
+    Sign-Executable $Installer
     Write-Host "已生成 $Installer"
 }

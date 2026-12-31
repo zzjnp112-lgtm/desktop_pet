@@ -95,6 +95,33 @@ class InstallerDownload(unittest.TestCase):
                 updates.download_installer(info, directory)
             self.assertFalse(list(Path(directory).glob('*.download')))
 
+    def test_download_removes_partial_file_after_size_limit(self):
+        info = updates.UpdateInfo(
+            '0.8.1',
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/v0.8.1/xiaomao-windows-installer.exe',
+            'a' * 64,
+            'https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/v0.8.1',
+            '',
+        )
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, size):
+                del size
+                return b'abcd'
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(updates, '_MAX_INSTALLER_BYTES', 3), \
+                patch.object(updates, 'urlopen', return_value=Response()):
+            with self.assertRaises(updates.UpdateError):
+                updates.download_installer(info, directory)
+            self.assertFalse(list(Path(directory).glob('*.download')))
+
 
 if __name__ == '__main__':
     unittest.main()

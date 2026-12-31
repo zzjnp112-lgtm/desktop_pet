@@ -25,9 +25,11 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 远程更新
 
-正式 Windows 发布由 GitHub Releases 提供。安装版会在启动后延迟检查一次更新，也可以从托盘菜单选择「检查更新」。检查失败不会影响桌宠运行。
+正式 Windows 发布由 GitHub Releases 提供。安装版会在启动后延迟检查一次更新，也可以从托盘菜单选择「检查更新」。检查失败不会影响桌宠运行，界面会提示稍后从菜单重试。
 
-更新信息来自仓库的 `update.json`。客户端只接受本仓库 Releases 地址的安装程序，下载完成后会核对 `sha256`，校验成功才启动安装程序。安装程序会关闭旧的小铆并更新同一个安装目录，用户的皮肤、记忆、聊天配置和开机启动设置保留在用户数据目录中。
+更新信息来自仓库的 `update.json`。客户端只接受本仓库 Releases 地址的安装程序，下载完成后会核对 `sha256`，校验成功才启动安装程序。下载超限、网络中断或校验失败会删除临时文件。安装程序启动失败时，客户端提供重试，并保留已经校验过的安装程序供手动运行。安装程序会关闭旧的小铆并更新同一个安装目录，用户的皮肤、记忆、聊天配置和开机启动设置保留在用户数据目录中。
+
+Windows 构建支持可选的 Authenticode 签名。GitHub Actions 默认保持未签名构建，配置仓库 Secrets `WINDOWS_SIGNING_CERTIFICATE_BASE64` 和 `WINDOWS_SIGNING_CERTIFICATE_PASSWORD` 后，会在生成安装包前签名 `Xiaomao.exe`、`XiaomaoUninstall.exe` 和安装程序。证书内容应是经过 Base64 编码的 PFX 文件，密码只放在 GitHub Secrets 中，不要提交到仓库。
 
 发布新版本时，先更新根目录 `version.py` 的 `APP_VERSION`，再创建同版本的 `v<版本号>` 标签。Windows 工作流会生成安装程序、便携版、`checksums.txt` 和 `update.json`，并把它们上传到 Release。版本号必须使用 `major.minor.patch`，例如 `0.9.0`。
 

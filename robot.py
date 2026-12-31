@@ -136,6 +136,7 @@ class Robot(QWidget):
         self.update_info = None
         self.update_manual = False
         self.update_pending = None
+        self.update_installer_path = None
         app = QApplication.instance()
         for screen in app.screens():
             self.watch_screen(screen)
@@ -653,16 +654,41 @@ class Robot(QWidget):
 
     def _update_downloaded(self, path):
         self.update_action.setEnabled(True)
-        if not QProcess.startDetached(path, []):
-            self._update_failed('无法启动安装程序，请从下载目录手动运行。')
+        installer = Path(path)
+        self.update_installer_path = installer
+        if self._launch_installer(installer):
             return
+        answer = self._show_update_message(
+            QMessageBox.Warning,
+            '更新失败',
+            f'安装程序已经下载，但启动失败。可以重试，或手动运行这个文件。\n{installer}',
+            QMessageBox.Retry | QMessageBox.Cancel,
+            QMessageBox.Retry,
+        )
+        if answer == QMessageBox.Retry and self._launch_installer(installer):
+            return
+        self._show_update_message(
+            QMessageBox.Information,
+            '安装程序已保留',
+            f'安装程序保存在这里，可以稍后手动运行。\n{installer}',
+        )
+
+    def _launch_installer(self, installer):
+        """Start a verified installer and close the pet only after it starts."""
+        if not QProcess.startDetached(str(installer), []):
+            return False
         self.save()
         QApplication.quit()
+        return True
 
     def _update_failed(self, message):
         self.update_action.setEnabled(True)
         if self.update_manual or self.update_info is not None:
-            self._show_update_message(QMessageBox.Warning, '更新失败', message)
+            self._show_update_message(
+                QMessageBox.Warning,
+                '更新失败',
+                message + '\n可以稍后从菜单重新检查更新。',
+            )
 
     def _update_dialog_position(self, size: QSize):
         """Place an update dialog above the pet while keeping it on the work area."""

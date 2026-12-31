@@ -120,8 +120,10 @@ def download_installer(info, directory=None):
                     raise UpdateError('安装程序超过允许大小，已停止下载。')
                 digest.update(chunk)
                 output.write(chunk)
-    except (HTTPError, URLError, TimeoutError, OSError) as error:
+    except (UpdateError, HTTPError, URLError, TimeoutError, OSError) as error:
         temporary.unlink(missing_ok=True)
+        if isinstance(error, UpdateError):
+            raise
         raise UpdateError('下载安装程序失败，请稍后再试。') from error
     if digest.hexdigest() != info.sha256:
         temporary.unlink(missing_ok=True)

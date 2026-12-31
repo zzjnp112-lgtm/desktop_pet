@@ -95,6 +95,26 @@ class Sprites(unittest.TestCase):
             self.pet._update_checked(info)
         start.assert_called_once_with(info)
 
+    def test_failed_installer_launch_can_retry_without_losing_the_download(self):
+        installer = Path(self.dir.name) / 'xiaomao-windows-installer.exe'
+        with patch('robot.QProcess.startDetached', side_effect=(False, True)) as start, \
+                patch.object(self.pet, '_show_update_message', return_value=QMessageBox.Retry), \
+                patch('robot.QApplication.quit') as quit:
+            self.pet._update_downloaded(str(installer))
+        self.assertEqual(start.call_count, 2)
+        quit.assert_called_once_with()
+        self.assertEqual(self.pet.update_installer_path, installer)
+
+    def test_failed_installer_launch_keeps_the_download_for_manual_recovery(self):
+        installer = Path(self.dir.name) / 'xiaomao-windows-installer.exe'
+        with patch('robot.QProcess.startDetached', return_value=False), \
+                patch.object(self.pet, '_show_update_message', return_value=QMessageBox.Cancel) as message, \
+                patch('robot.QApplication.quit') as quit:
+            self.pet._update_downloaded(str(installer))
+        quit.assert_not_called()
+        self.assertEqual(self.pet.update_installer_path, installer)
+        self.assertEqual(message.call_count, 2)
+
     def test_update_dialog_position_prefers_above_the_pet(self):
         self.pet.area = QRect(0, 0, 1200, 800)
         with patch.object(self.pet, 'geometry', return_value=QRect(500, 400, 100, 100)):
