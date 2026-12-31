@@ -6,11 +6,13 @@ from time import monotonic
 
 from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QSettings, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QCursor, QPainter
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
 from chat_api import ChatError, Provider, Role, chat_profile
 from companion import Companion
+from diagnostics import build_report
+from app_info import APP_VERSION
 from emotions import Mood, Reactions, gaze_at
 from memory_view import MemoryDialog
 from model_keys import DeepSeekKey, KeyDialog
@@ -510,12 +512,26 @@ class Robot(QWidget):
             'manage_skills': self.manage_skills,
             'open_notebook': self.open_notebook,
             'choose_skin': self.choose_skin,
+            'export_diagnostics': self.export_diagnostics,
         }
         action = actions.get(name)
         if action is None or self.settings_dialog is not dialog:
             return
         dialog.accept()
         QTimer.singleShot(0, action)
+
+    def export_diagnostics(self):
+        """Save a redacted troubleshooting report chosen by the user."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, '导出诊断信息', 'xiaomao-diagnostics.txt', '文本文件 (*.txt)')
+        if not path:
+            return
+        try:
+            Path(path).write_text(build_report(self, APP_VERSION), encoding='utf-8')
+        except OSError as error:
+            QMessageBox.warning(self, '导出失败', f'无法写入诊断文件。\n{error}')
+            return
+        QMessageBox.information(self, '导出完成', f'诊断文件已保存到\n{path}')
 
     def wear(self, atlas):
         if self.atlas is atlas:

@@ -83,6 +83,9 @@ class SettingsDialog(QDialog):
             button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
             management_row.addWidget(button)
         layout.addWidget(management)
+        diagnostics = QPushButton('导出诊断信息…')
+        diagnostics.clicked.connect(lambda: self.request.emit('export_diagnostics'))
+        layout.addWidget(diagnostics)
 
         footer = QHBoxLayout()
         footer.addStretch()
