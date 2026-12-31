@@ -89,6 +89,7 @@ class Sprites(unittest.TestCase):
                          self.prefs.value('reactionBubbles', True, type=bool))
         self.assertEqual(dialog.scale.currentData(), self.pet.scale)
         self.assertEqual(dialog.provider.currentData(), self.pet.provider)
+        self.assertEqual(dialog.version_label.text(), '版本 Linux main')
 
     def test_gesture_and_forced_sleep(self):
         p = self.pet

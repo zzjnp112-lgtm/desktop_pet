@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGrou
 
 from care_view import STYLE
 from chat_api import Provider
+from app_info import APP_VERSION
 
 
 class SettingsDialog(QDialog):
@@ -26,6 +27,8 @@ class SettingsDialog(QDialog):
         heading = QLabel('把常用选项放在一起，修改会立即生效。', objectName='hint')
         heading.setWordWrap(True)
         layout.addWidget(heading)
+        self.version_label = QLabel(f'版本 {APP_VERSION}', objectName='hint')
+        layout.addWidget(self.version_label)
 
         basic = QGroupBox('基础行为')
         basic_form = QFormLayout(basic)
