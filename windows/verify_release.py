@@ -1,0 +1,54 @@
+"""Validate all files referenced by a Windows Release before publication."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+
+
+FILES = ('xiaomao-windows-installer.exe', 'xiaomao-windows-portable.zip',
+         'XiaomaoUninstall.exe')
+
+
+def digest(path):
+    value = sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def verify(directory, version):
+    root = Path(directory)
+    manifest = json.loads((root / 'update.json').read_text(encoding='utf-8-sig'))
+    expected = {name: digest(root / name) for name in FILES}
+    if manifest.get('version') != version:
+        raise ValueError('update.json version does not match the tag')
+    if manifest.get('sha256') != expected[FILES[0]]:
+        raise ValueError('update.json checksum does not match the installer')
+    lines = (root / 'checksums.txt').read_text(encoding='ascii').splitlines()
+    actual = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        checksum, name = line.split(None, 1)
+        actual[name] = checksum
+    if actual != expected:
+        raise ValueError('checksums.txt does not match the release files')
+    return expected
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dist', required=True)
+    parser.add_argument('--version', required=True)
+    args = parser.parse_args()
+    for name in FILES:
+        if not (Path(args.dist) / name).is_file():
+            raise SystemExit(f'missing release file: {name}')
+    verify(args.dist, args.version)
+    print('Release files, checksums, and update manifest verified.')
+
+
+if __name__ == '__main__':
+    main()

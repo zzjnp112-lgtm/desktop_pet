@@ -105,6 +105,7 @@ jobs:
           $manifest | Set-Content dist\update.json -Encoding utf8
           Get-Content dist\checksums.txt
           Get-Content dist\update.json
+          python windows\verify_release.py --version $version --dist dist
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

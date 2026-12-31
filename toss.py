@@ -79,14 +79,16 @@ class Flight:
     so delayed paint events cannot change the landing point or launch speed.
     """
 
-    def __init__(self, start: QPoint, velocity: QPointF, side: int, areas: Sequence[QRect]):
+    def __init__(self, start: QPoint, velocity: QPointF, side: int, areas: Sequence[QRect],
+                 intensity='standard'):
         self._size = QSize(side, side)
         self._desktop = QRegion()
         for area in areas:
             self._desktop |= QRegion(area)
         if not self._fits(start):
             start, _ = place(start, side, areas)
-        speed = hypot(velocity.x(), velocity.y())
+        factors = {'gentle': 0.72, 'standard': 1.0, 'strong': 1.22}
+        speed = hypot(velocity.x(), velocity.y()) * factors.get(intensity, 1.0)
         # Compress very high DPI flicks instead of letting them cross a screen in one tick.
         excess = max(0.0, speed - 2400)
         launch = min(speed, 2400) + 1500 * excess / (1500 + excess)
