@@ -10,6 +10,11 @@ FILES = ('xiaomao-windows-installer.exe', 'xiaomao-windows-portable.zip',
          'XiaomaoUninstall.exe')
 
 
+def file_path(root, name):
+    """Resolve the installer from the build output subdirectory."""
+    return root / 'installer' / name if name == FILES[0] else root / name
+
+
 def digest(path):
     value = sha256()
     with path.open('rb') as stream:
@@ -21,7 +26,7 @@ def digest(path):
 def verify(directory, version):
     root = Path(directory)
     manifest = json.loads((root / 'update.json').read_text(encoding='utf-8-sig'))
-    expected = {name: digest(root / name) for name in FILES}
+    expected = {name: digest(file_path(root, name)) for name in FILES}
     if manifest.get('version') != version:
         raise ValueError('update.json version does not match the tag')
     if manifest.get('sha256') != expected[FILES[0]]:
@@ -47,7 +52,7 @@ def main():
     parser.add_argument('--version', required=True)
     args = parser.parse_args()
     for name in FILES:
-        if not (Path(args.dist) / name).is_file():
+        if not file_path(Path(args.dist), name).is_file():
             raise SystemExit(f'missing release file: {name}')
     verify(args.dist, args.version)
     print('Release files, checksums, and update manifest verified.')
