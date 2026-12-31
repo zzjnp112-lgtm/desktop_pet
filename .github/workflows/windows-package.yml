@@ -1,0 +1,132 @@
+name: Windows package
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $Candidates = @(
+            (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source,
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          if ($Candidates.Count -eq 0) {
+            choco install innosetup --no-progress --yes
+            $Candidates = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe')
+          }
+          $InnoDir = Split-Path -Parent $Candidates[0]
+          $InnoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      - name: Build EXE and installer
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Version = $env:GITHUB_REF_NAME -replace '^v', '' -replace '-windows.*$', ''
+          if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "无效发布版本 $Version" }
+          $SourceVersion = (Select-String -Path version.py -Pattern "APP_VERSION = '([^']+)'" |
+            Select-Object -First 1).Matches.Groups[1].Value
+          if ($SourceVersion -ne $Version) { throw "version.py 是 $SourceVersion，发布版本是 $Version" }
+          $SigningCertificate = ''
+          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERTIFICATE_BASE64)) {
+            $SigningCertificate = Join-Path $env:RUNNER_TEMP 'xiaomao-signing.pfx'
+            [IO.File]::WriteAllBytes($SigningCertificate,
+              [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+            Write-Host '已启用 Windows 代码签名。'
+          } else {
+            Write-Warning '未配置 Windows 签名证书，本次构建将生成未签名文件。'
+          }
+          Start-Transcript -Path build.log
+          try {
+            & .\windows\build-exe.ps1 -Version $Version -SigningCertificate $SigningCertificate
+          } finally {
+            Stop-Transcript
+            if ($SigningCertificate) {
+              Remove-Item $SigningCertificate -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomao-windows-build-log
+          path: |
+            build.log
+            pyinstaller-build.log
+            inno-build.log
+            uninstaller-build.log
+          if-no-files-found: warn
+
+      - name: Verify package
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist\installer\*.exe | Select-Object -First 1
+          if ($null -eq $installer) { throw '安装程序没有生成。' }
+          $uninstaller = Join-Path $PWD 'dist\uninstaller\XiaomaoUninstall.exe'
+          if (-not (Test-Path $uninstaller)) { throw '卸载程序没有生成。' }
+          $portable = Join-Path $PWD 'dist\xiaomao-windows-portable.zip'
+          if (-not (Test-Path $portable)) {
+            Compress-Archive -Path (Join-Path $PWD 'dist\Xiaomao') -DestinationPath $portable
+          }
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', '' -replace '-windows.*$', ''
+          $installerHash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant()
+          $uninstallerHash = (Get-FileHash $uninstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$installerHash  xiaomao-windows-installer.exe`n$portableHash  xiaomao-windows-portable.zip`n$uninstallerHash  XiaomaoUninstall.exe" |
+            Set-Content dist\checksums.txt -Encoding ascii
+          $manifest = [ordered]@{
+            version = $version
+            installer = "https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/$tag/xiaomao-windows-installer.exe"
+            sha256 = $installerHash
+            release = "https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/$tag"
+            notes = "小铆 Windows $version"
+          } | ConvertTo-Json -Compress
+          $manifest | Set-Content dist\update.json -Encoding utf8
+          Get-Content dist\checksums.txt
+          Get-Content dist\update.json
+          python windows\verify_release.py --version $version --dist dist
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomao-windows-package
+          path: |
+            dist/installer/xiaomao-windows-installer.exe
+            dist/xiaomao-windows-portable.zip
+            dist/uninstaller/XiaomaoUninstall.exe
+            dist/checksums.txt
+            dist/update.json
+          if-no-files-found: error
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/installer/xiaomao-windows-installer.exe
+            dist/xiaomao-windows-portable.zip
+            dist/uninstaller/XiaomaoUninstall.exe
+            dist/checksums.txt
+            dist/update.json
