@@ -46,6 +46,17 @@ class SettingsDialog(QDialog):
         self.bubbles.setChecked(pet.prefs.value('reactionBubbles', True, type=bool))
         self.bubbles.toggled.connect(pet.set_bubbles)
         basic_form.addRow(self.bubbles)
+        self.reduced_motion = QCheckBox('减少动画')
+        self.reduced_motion.setToolTip('放慢动画和抛接运动，减少视觉刺激。')
+        self.reduced_motion.setChecked(pet.reduced_motion)
+        self.reduced_motion.toggled.connect(pet.set_reduced_motion)
+        basic_form.addRow(self.reduced_motion)
+        self.toss_level = QComboBox()
+        for value, label in (('gentle', '轻柔'), ('standard', '标准'), ('strong', '夸张')):
+            self.toss_level.addItem(label, value)
+        self.toss_level.setCurrentIndex(max(0, self.toss_level.findData(pet.toss_level)))
+        self.toss_level.currentIndexChanged.connect(self._toss_changed)
+        basic_form.addRow('抛接力度', self.toss_level)
         self.scale = QComboBox()
         for value, label in zip((2, 3, 4, 5), ('迷你', '标准', '大号', '特大')):
             self.scale.addItem(f'{label}　{value}×', value)
@@ -67,7 +78,7 @@ class SettingsDialog(QDialog):
         api_row = QHBoxLayout()
         api_row.setContentsMargins(0, 0, 0, 0)
         for label, target in (
-                ('密钥设置…', 'edit_key'), ('Skill 管理…', 'manage_skills')):
+                ('连接测试', 'test_api'), ('密钥设置…', 'edit_key'), ('Skill 管理…', 'manage_skills')):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
             api_row.addWidget(button)
@@ -78,7 +89,8 @@ class SettingsDialog(QDialog):
         management_row = QHBoxLayout(management)
         management_row.setContentsMargins(12, 10, 12, 10)
         for label, target in (
-                ('记忆本…', 'open_notebook'), ('皮肤衣柜…', 'choose_skin')):
+                ('记忆本…', 'open_notebook'), ('皮肤衣柜…', 'choose_skin'),
+                ('导出备份…', 'export_backup'), ('导入备份…', 'import_backup')):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
             management_row.addWidget(button)
@@ -104,3 +116,8 @@ class SettingsDialog(QDialog):
         provider = self.provider.itemData(index)
         if isinstance(provider, Provider) and provider is not self.pet.provider:
             self.pet.select_provider(provider)
+
+    def _toss_changed(self, index):
+        value = self.toss_level.itemData(index)
+        if isinstance(value, str):
+            self.pet.set_toss_level(value)

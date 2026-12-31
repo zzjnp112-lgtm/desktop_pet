@@ -4,11 +4,13 @@ import random
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QRect, QSettings, Qt, QTimer
-from PySide6.QtGui import QActionGroup, QCursor, QPainter
+from PySide6.QtCore import QElapsedTimer, QObject, QPoint, QRect, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QActionGroup, QCursor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu, QSystemTrayIcon, QWidget
 
 from chat import ChatPanel
+from api_probe import ProbeError, probe
+from backup import export_backup as write_backup, import_backup as restore_backup
 from chat_api import ChatError, Provider, Role, chat_profile
 from companion import Companion
 from diagnostics import build_report
@@ -24,9 +26,26 @@ from skill_imports import SkillLibrary
 from skill_view import SkillDialog
 from skins import ASSETS, Atlas
 from toss import Flick, Flight
+from user_store import LocalError
 from wardrobe import Wardrobe
 
 SCALES = (2, 3, 4, 5)
+
+
+class ApiProbeTask(QObject):
+    """Run the provider connection test outside the Qt event loop."""
+
+    finished = Signal(bool, str)
+
+    def __init__(self, settings, provider, key):
+        super().__init__()
+        self.settings, self.provider, self.key = settings, provider, key
+
+    def run(self):
+        try:
+            self.finished.emit(True, probe(self.settings, self.provider, self.key))
+        except ProbeError as error:
+            self.finished.emit(False, str(error))
 
 
 class Robot(QWidget):
@@ -52,8 +71,14 @@ class Robot(QWidget):
         if self.scale not in SCALES:
             self.scale = 3
         self.auto_walk = prefs.value('walk', True, type=bool)
+        self.reduced_motion = prefs.value('reducedMotion', False, type=bool)
+        self.toss_level = prefs.value('tossLevel', 'standard')
+        if self.toss_level not in ('gentle', 'standard', 'strong'):
+            self.toss_level = 'standard'
         self.chat_enabled = prefs.value('showChat', False, type=bool)
         self.chat = None
+        self.api_thread = None
+        self.api_task = None
         self.through = False
         self.reactions = Reactions()
         self.mood = Mood.CALM
@@ -86,7 +111,7 @@ class Robot(QWidget):
         self.air_time = QElapsedTimer()
         self.motion = QTimer(self)
         self.motion.setTimerType(Qt.PreciseTimer)
-        self.motion.setInterval(16)
+        self.motion.setInterval(32 if self.reduced_motion else 16)
         self.motion.timeout.connect(self.move_in_air)
         self.clock = QTimer(self)
         self.clock.setSingleShot(True)
@@ -167,7 +192,8 @@ class Robot(QWidget):
         self.update()
         if (self.isVisible() and not self.menu.isVisible() and self.flight is None and
                 (self.press is None or self.clip == 'lift')):
-            self.clock.start(self.atlas.clips[self.clip]['ms'][self.index])
+            interval = self.atlas.clips[self.clip]['ms'][self.index]
+            self.clock.start(round(interval * (1.6 if self.reduced_motion else 1.0)))
 
     def follow_pointer(self):
         self.eyes_clock.stop()
@@ -370,7 +396,7 @@ class Robot(QWidget):
         if velocity is None:
             self.land(release, pointer)
             return
-        self.flight = Flight(release, velocity, self.side, self.areas)
+        self.flight = Flight(release, velocity, self.side, self.areas, self.toss_level)
         self.sync_chat()
         self.move(self.flight.position(0))
         self.left = velocity.x() < 0
@@ -445,6 +471,23 @@ class Robot(QWidget):
         if self.clip == 'walk' or (enabled and not self.forced_nap):
             self.play('idle')
 
+    def set_reduced_motion(self, enabled):
+        """Slow local animation and flight updates for users sensitive to motion."""
+        self.reduced_motion = bool(enabled)
+        self.prefs.setValue('reducedMotion', self.reduced_motion)
+        self.prefs.sync()
+        self.motion.setInterval(32 if self.reduced_motion else 16)
+        if self.isVisible() and self.flight is None:
+            self.render_frame()
+
+    def set_toss_level(self, level):
+        """Persist one of the bounded toss intensity choices."""
+        if level not in ('gentle', 'standard', 'strong'):
+            return
+        self.toss_level = level
+        self.prefs.setValue('tossLevel', level)
+        self.prefs.sync()
+
     def set_through(self, enabled):
         """Update the native input flag without withdrawing a visible X11 window."""
         if self.through != enabled:
@@ -512,6 +555,9 @@ class Robot(QWidget):
             'manage_skills': self.manage_skills,
             'open_notebook': self.open_notebook,
             'choose_skin': self.choose_skin,
+            'test_api': self.test_api,
+            'export_backup': self.export_backup,
+            'import_backup': self.import_backup,
             'export_diagnostics': self.export_diagnostics,
         }
         action = actions.get(name)
@@ -532,6 +578,65 @@ class Robot(QWidget):
             QMessageBox.warning(self, '导出失败', f'无法写入诊断文件。\n{error}')
             return
         QMessageBox.information(self, '导出完成', f'诊断文件已保存到\n{path}')
+
+    def export_backup(self):
+        """Export portable user data without credentials or Skill source paths."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, '导出小铆备份', 'xiaomao-backup.xiaomao', '小铆备份 (*.xiaomao)')
+        if not path:
+            return
+        try:
+            write_backup(self.prefs, path)
+        except (LocalError, OSError) as error:
+            QMessageBox.warning(self, '备份失败', str(error))
+            return
+        QMessageBox.information(self, '备份完成', f'备份已保存到\n{path}\n其中不包含密钥。')
+
+    def import_backup(self):
+        """Restore portable user data and ask for a restart before using it."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, '导入小铆备份', '', '小铆备份 (*.xiaomao)')
+        if not path:
+            return
+        try:
+            count = restore_backup(self.prefs, path)
+            self.prefs.sync()
+        except (LocalError, OSError) as error:
+            QMessageBox.warning(self, '导入失败', str(error))
+            return
+        QMessageBox.information(self, '导入完成',
+                                f'已恢复 {count} 个用户文件。请重启小铆使全部设置生效。')
+
+    def test_api(self):
+        """Test the selected provider's models endpoint without sending a prompt."""
+        if self.api_thread is not None:
+            return
+        key = ''
+        if self.provider is Provider.DEEPSEEK:
+            try:
+                key = self.deepseek_key.resolve()
+            except ChatError as error:
+                QMessageBox.warning(self, '连接测试', str(error))
+                return
+        settings = Path(self.prefs.fileName()).with_name('chat.json')
+        self.api_thread = QThread(self)
+        self.api_task = ApiProbeTask(settings, self.provider, key)
+        self.api_task.moveToThread(self.api_thread)
+        self.api_thread.started.connect(self.api_task.run)
+        self.api_task.finished.connect(self._api_test_finished)
+        self.api_task.finished.connect(self.api_thread.quit)
+        self.api_thread.finished.connect(self.api_task.deleteLater)
+        self.api_thread.finished.connect(self._api_thread_finished)
+        self.api_thread.finished.connect(self.api_thread.deleteLater)
+        self.api_thread.start()
+
+    def _api_test_finished(self, success, message):
+        title = '连接成功' if success else '连接失败'
+        (QMessageBox.information if success else QMessageBox.warning)(self, title, message)
+
+    def _api_thread_finished(self):
+        self.api_task = None
+        self.api_thread = None
 
     def wear(self, atlas):
         if self.atlas is atlas:
@@ -749,6 +854,15 @@ class Robot(QWidget):
         self.tray.activated.connect(self.on_tray)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+        self.shortcuts = []
+        for sequence, action in (
+                ('Ctrl+Shift+C', lambda: self.set_chat(not self.chat_enabled)),
+                ('Ctrl+Shift+P', self.companion.pause),
+                ('Ctrl+Shift+T', lambda: self.set_through(not self.through))):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ApplicationShortcut)
+            shortcut.activated.connect(action)
+            self.shortcuts.append(shortcut)
 
     def on_tray(self, reason):
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):

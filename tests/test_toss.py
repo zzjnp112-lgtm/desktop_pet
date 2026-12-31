@@ -73,6 +73,15 @@ class Trajectories(unittest.TestCase):
             ranges.append(f.landing.x() - self.start.x())
         self.assertTrue(all(a < b for a, b in zip(ranges, ranges[1:])), ranges)
 
+    def test_toss_intensity_changes_bounded_landing_distance(self):
+        gentle = Flight(self.start, QPointF(1800, 0), 192, [self.screen], 'gentle')
+        standard = Flight(self.start, QPointF(1800, 0), 192, [self.screen], 'standard')
+        strong = Flight(self.start, QPointF(1800, 0), 192, [self.screen], 'strong')
+        self.assertLess(gentle.landing.x(), standard.landing.x())
+        self.assertLess(standard.landing.x(), strong.landing.x())
+        for flight in (gentle, standard, strong):
+            self.assertTrue(self.screen.contains(QRect(flight.landing, QSize(192, 192))))
+
     def test_arc_has_one_small_rebound_and_settles(self):
         f = Flight(self.start, sweep(210), 192, [self.screen])
         height = lambda phase: self.start.y() - f.position(round(f.duration_ms * phase)).y()

@@ -1,11 +1,14 @@
 """Manage private notes, per-service sharing and optional one-time reminders."""
 
+from dataclasses import asdict
 from datetime import datetime, timedelta
+import json
+from pathlib import Path
 
 from PySide6.QtCore import QDateTime, Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QDialog, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-                               QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateTimeEdit, QDialog, QFileDialog,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPushButton, QVBoxLayout)
 
 from notebook import Category, MAX_TEXT
 from skill_view import FORM
@@ -31,6 +34,9 @@ class MemoryDialog(QDialog):
         self.add_button = QPushButton('＋ 新记忆')
         self.add_button.clicked.connect(self.new)
         header.addWidget(self.add_button)
+        self.export_button = QPushButton('导出…')
+        self.export_button.clicked.connect(self.export_memory)
+        header.addWidget(self.export_button)
         outer.addLayout(header)
         self.auto = QCheckBox('自动记住普通聊天中明确说出的习惯和喜好')
         self.auto.setToolTip('开关立即生效。只在模型回复完成后记入本机，不处理模型答复。')
@@ -136,6 +142,21 @@ class MemoryDialog(QDialog):
         self.book.set_auto(enabled)
         self.parentWidget().memory_changed()
         self.count.setText('自动记忆已' + ('开启' if enabled else '关闭'))
+
+    def export_memory(self):
+        """Export memory text and categories without API keys or chat history."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, '导出记忆本', 'xiaomao-memories.json', 'JSON 文件 (*.json)')
+        if not path:
+            return
+        try:
+            value = {'format': 1, 'notes': [asdict(note) for note in self.book.notes]}
+            Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n',
+                                  encoding='utf-8')
+        except OSError as error:
+            QMessageBox.warning(self, '导出失败', f'无法写入记忆文件。\n{error}')
+            return
+        QMessageBox.information(self, '导出完成', f'已导出 {len(self.book.notes)} 条记忆。')
 
     def reset(self):
         self.operation = ''
