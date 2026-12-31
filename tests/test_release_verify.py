@@ -24,9 +24,9 @@ class ReleaseVerify(unittest.TestCase):
                 '\n'.join(f'{digest}  {name}' for name, digest in hashes.items()) + '\n',
                 encoding='ascii')
             (root / 'update.json').write_text(json.dumps({
-                'version': '0.9.7', 'sha256': hashes[files[0]],
+                'version': '0.9.8', 'sha256': hashes[files[0]],
             }), encoding='utf-8')
-            self.assertEqual(verify(root, '0.9.7'), hashes)
+            self.assertEqual(verify(root, '0.9.8'), hashes)
 
     def test_rejects_tampered_installer(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -40,7 +40,7 @@ class ReleaseVerify(unittest.TestCase):
                     'xiaomao-windows-installer.exe', 'xiaomao-windows-portable.zip',
                     'XiaomaoUninstall.exe')) + '\n', encoding='ascii')
             (root / 'update.json').write_text(json.dumps({
-                'version': '0.9.7', 'sha256': digest,
+                'version': '0.9.8', 'sha256': digest,
             }), encoding='utf-8')
             (root / 'xiaomao-windows-installer.exe').write_bytes(b'tampered')
             with self.assertRaises(ValueError):
