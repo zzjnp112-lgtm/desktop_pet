@@ -25,6 +25,8 @@ Windows 最简单的打包入口是双击 `windows\build-exe.bat`。没有 Inno 
 Windows Release 同时提供 `XiaomaoUninstall.exe`，运行后会自动查找并启动小铆的卸载程序。
 右键小铆可以打开「设置中心」，集中调整对话框、自由散步、互动气泡、桌宠大小、抛接力度和聊天 API，也能从这里测试连接、备份用户数据、进入密钥、Skill、记忆本、皮肤、更新和脱敏诊断页面。
 
+检查更新会访问 GitHub Release 的 `update.json`。如果提示无法连接更新服务器，优先检查 Windows 是否能打开 GitHub、系统代理和防火墙规则，并确认系统时间正确。新版会区分超时、DNS 和 TLS 失败原因，设置中心的诊断信息会记录最近一次更新状态，便于反馈具体错误。
+
 如果使用压缩包，进入解压后的 `desktop-pet` 目录，运行 `sh start.sh` 即可。缺少 PySide6 时，先在项目目录创建并激活虚拟环境，安装依赖后再启动。
 
 ```sh

@@ -61,6 +61,11 @@ class ReleaseManifest(unittest.TestCase):
         with patch.object(updates, '_read_json', return_value=payload):
             self.assertIsNone(updates.check_for_update('0.8.1'))
 
+    def test_reports_actionable_timeout_message(self):
+        with patch.object(updates, 'urlopen', side_effect=TimeoutError('slow')):
+            with self.assertRaisesRegex(updates.UpdateError, '超时.*代理'):
+                updates.check_for_update('0.8.0')
+
     def test_rejects_installer_outside_release_host(self):
         payload = {
             'version': '0.8.1',

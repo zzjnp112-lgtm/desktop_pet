@@ -5,6 +5,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import socket
+import ssl
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -15,6 +17,8 @@ _VERSION = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
 _MAX_MANIFEST_BYTES = 128 * 1024
 _MAX_INSTALLER_BYTES = 256 * 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024
+_MANIFEST_TIMEOUT = 20
+_MANIFEST_ATTEMPTS = 3
 _RELEASE_PREFIX = f'https://github.com/{REPOSITORY}/releases/download/'
 _TRANSIENT_HTTP_CODES = frozenset((408, 425, 429))
 
@@ -50,24 +54,36 @@ def normalize_version(value):
     return '.'.join(match.groups())
 
 
+def _transport_error_message(error):
+    """Return an actionable message for a failed manifest connection."""
+    reason = getattr(error, 'reason', error)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return '连接更新服务器超时（20 秒），请检查网络、代理和防火墙后重试。'
+    if isinstance(reason, socket.gaierror):
+        return '无法解析更新服务器地址，请检查 DNS、网络或代理设置后重试。'
+    if isinstance(reason, ssl.SSLError):
+        return '更新服务器的 TLS 连接失败，请检查系统时间、证书和代理设置后重试。'
+    return '无法连接更新服务器，请检查网络、代理和防火墙后重试。'
+
+
 def _read_json(url):
     request = Request(url, headers={'User-Agent': 'xiaomao-pet-update-check'})
-    for attempt in range(2):
+    for attempt in range(_MANIFEST_ATTEMPTS):
         try:
-            with urlopen(request, timeout=10) as response:
+            with urlopen(request, timeout=_MANIFEST_TIMEOUT) as response:
                 data = response.read(_MAX_MANIFEST_BYTES + 1)
             break
         except HTTPError as error:
             retry = error.code in _TRANSIENT_HTTP_CODES or error.code >= 500
-            if not retry or attempt:
+            if not retry or attempt + 1 == _MANIFEST_ATTEMPTS:
                 if error.code == 429:
                     message = '更新服务器暂时繁忙，请稍后再试。'
                 else:
                     message = f'更新服务器返回 HTTP {error.code}。'
                 raise UpdateError(message) from error
         except (URLError, TimeoutError, OSError) as error:
-            if attempt:
-                raise UpdateError('无法连接更新服务器，请检查网络后重试。') from error
+            if attempt + 1 == _MANIFEST_ATTEMPTS:
+                raise UpdateError(_transport_error_message(error)) from error
     if len(data) > _MAX_MANIFEST_BYTES:
         raise UpdateError('更新信息过大，已停止读取。')
     try:
