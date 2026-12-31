@@ -1,7 +1,7 @@
 """The desktop robot, its pixel masks, gestures, and low-frequency animation clock."""
 
 import random
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 import sys
 from time import monotonic
@@ -586,6 +586,7 @@ class Robot(QWidget):
             return
         self.update_manual = manual
         self.update_info = None
+        self._set_update_status('正在检查更新…')
         self.update_action.setEnabled(False)
         thread = QThread(self)
         task = UpdateCheckTask()
@@ -608,6 +609,7 @@ class Robot(QWidget):
     def _update_checked(self, info):
         self.update_action.setEnabled(True)
         if info is None:
+            self._set_update_status(f'已检查：当前是最新版本 {APP_VERSION}')
             if self.update_manual:
                 self._show_update_message(
                     QMessageBox.Information, '检查更新', f'当前已经是最新版本 {APP_VERSION}。')
@@ -616,6 +618,7 @@ class Robot(QWidget):
             self._update_failed('更新信息格式不正确。')
             return
         self.update_info = info
+        self._set_update_status(f'发现新版本 {info.version}')
         notes = f'\n\n{info.notes}' if info.notes else ''
         answer = self._show_update_message(
             QMessageBox.Question,
@@ -634,6 +637,7 @@ class Robot(QWidget):
     def _start_update_download(self, info):
         if self.update_thread is not None:
             return
+        self._set_update_status(f'正在下载小铆 {info.version}…')
         self.update_action.setEnabled(False)
         root = QStandardPaths.writableLocation(QStandardPaths.TempLocation)
         directory = Path(root or Path.home()) / 'xiaomao-pet-updates'
@@ -657,7 +661,9 @@ class Robot(QWidget):
         installer = Path(path)
         self.update_installer_path = installer
         if self._launch_installer(installer):
+            self._set_update_status('安装程序已启动')
             return
+        self._set_update_status('安装程序启动失败，已保留下载文件')
         answer = self._show_update_message(
             QMessageBox.Warning,
             '更新失败',
@@ -683,12 +689,22 @@ class Robot(QWidget):
 
     def _update_failed(self, message):
         self.update_action.setEnabled(True)
+        self._set_update_status('更新失败：' + message[:100])
         if self.update_manual or self.update_info is not None:
             self._show_update_message(
                 QMessageBox.Warning,
                 '更新失败',
                 message + '\n可以稍后从菜单重新检查更新。',
             )
+
+    def _set_update_status(self, status):
+        """Persist the latest update result and refresh an open settings hub."""
+        stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
+        self.prefs.setValue('updateStatus', status)
+        self.prefs.setValue('updateStatusAt', stamp)
+        self.prefs.sync()
+        if self.settings_dialog is not None:
+            self.settings_dialog.set_update_status(status, stamp)
 
     def _update_dialog_position(self, size: QSize):
         """Place an update dialog above the pet while keeping it on the work area."""

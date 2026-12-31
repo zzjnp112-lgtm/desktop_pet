@@ -16,6 +16,7 @@ _MAX_MANIFEST_BYTES = 128 * 1024
 _MAX_INSTALLER_BYTES = 256 * 1024 * 1024
 _CHUNK_SIZE = 1024 * 1024
 _RELEASE_PREFIX = f'https://github.com/{REPOSITORY}/releases/download/'
+_TRANSIENT_HTTP_CODES = frozenset((408, 425, 429))
 
 
 class UpdateError(RuntimeError):
@@ -51,11 +52,22 @@ def normalize_version(value):
 
 def _read_json(url):
     request = Request(url, headers={'User-Agent': 'xiaomao-pet-update-check'})
-    try:
-        with urlopen(request, timeout=5) as response:
-            data = response.read(_MAX_MANIFEST_BYTES + 1)
-    except (HTTPError, URLError, TimeoutError, OSError) as error:
-        raise UpdateError('暂时无法检查更新，请稍后再试。') from error
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=10) as response:
+                data = response.read(_MAX_MANIFEST_BYTES + 1)
+            break
+        except HTTPError as error:
+            retry = error.code in _TRANSIENT_HTTP_CODES or error.code >= 500
+            if not retry or attempt:
+                if error.code == 429:
+                    message = '更新服务器暂时繁忙，请稍后再试。'
+                else:
+                    message = f'更新服务器返回 HTTP {error.code}。'
+                raise UpdateError(message) from error
+        except (URLError, TimeoutError, OSError) as error:
+            if attempt:
+                raise UpdateError('无法连接更新服务器，请检查网络后重试。') from error
     if len(data) > _MAX_MANIFEST_BYTES:
         raise UpdateError('更新信息过大，已停止读取。')
     try:

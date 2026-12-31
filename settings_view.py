@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGrou
 
 from care_view import STYLE
 from chat_api import Provider
+from version import APP_VERSION
 
 
 class SettingsDialog(QDialog):
@@ -26,6 +27,8 @@ class SettingsDialog(QDialog):
         heading = QLabel('把常用选项放在一起，修改会立即生效。', objectName='hint')
         heading.setWordWrap(True)
         layout.addWidget(heading)
+        self.version_label = QLabel(f'Windows 版本 {APP_VERSION}', objectName='hint')
+        layout.addWidget(self.version_label)
 
         basic = QGroupBox('基础行为')
         basic_form = QFormLayout(basic)
@@ -81,6 +84,11 @@ class SettingsDialog(QDialog):
             button.clicked.connect(lambda checked=False, name=target: self.request.emit(name))
             management_row.addWidget(button)
         layout.addWidget(management)
+        status = pet.prefs.value('updateStatus', '', type=str)
+        status_at = pet.prefs.value('updateStatusAt', '', type=str)
+        self.update_status_label = QLabel(objectName='hint')
+        self.set_update_status(status or '尚未检查更新', status_at)
+        layout.addWidget(self.update_status_label)
 
         footer = QHBoxLayout()
         footer.addStretch()
@@ -99,3 +107,8 @@ class SettingsDialog(QDialog):
         provider = self.provider.itemData(index)
         if isinstance(provider, Provider) and provider is not self.pet.provider:
             self.pet.select_provider(provider)
+
+    def set_update_status(self, status, stamp=''):
+        """Refresh the persisted update result shown below the management links."""
+        suffix = f' · {stamp}' if stamp else ''
+        self.update_status_label.setText('更新状态：' + status + suffix)

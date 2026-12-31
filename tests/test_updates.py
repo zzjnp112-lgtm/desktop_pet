@@ -21,6 +21,30 @@ class ReleaseVersions(unittest.TestCase):
 
 
 class ReleaseManifest(unittest.TestCase):
+    def test_retries_transient_manifest_failure(self):
+        payload = {
+            'version': '0.9.4',
+            'installer': 'https://github.com/zzjnp112-lgtm/desktop_pet/releases/download/v0.9.4/xiaomao-windows-installer.exe',
+            'sha256': 'a' * 64,
+            'release': 'https://github.com/zzjnp112-lgtm/desktop_pet/releases/tag/v0.9.4',
+            'notes': '更新',
+        }
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, size):
+                del size
+                import json
+                return json.dumps(payload).encode()
+
+        with patch.object(updates, 'urlopen', side_effect=(TimeoutError('slow'), Response())):
+            info = updates.check_for_update('0.9.3')
+        self.assertEqual(info.version, '0.9.4')
+
     def test_returns_only_a_newer_release(self):
         payload = {
             'version': '0.8.1',

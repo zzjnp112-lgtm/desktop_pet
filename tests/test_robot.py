@@ -136,6 +136,8 @@ class Sprites(unittest.TestCase):
                          self.prefs.value('reactionBubbles', True, type=bool))
         self.assertEqual(dialog.scale.currentData(), self.pet.scale)
         self.assertEqual(dialog.provider.currentData(), self.pet.provider)
+        self.assertIn('Windows 版本', dialog.version_label.text())
+        self.assertIn('尚未检查更新', dialog.update_status_label.text())
 
     def test_gesture_and_forced_sleep(self):
         p = self.pet
