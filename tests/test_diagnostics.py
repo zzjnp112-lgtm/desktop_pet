@@ -30,8 +30,8 @@ class Diagnostics(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_report_contains_runtime_facts_without_private_content(self):
-        report = build_report(Pet(), 'Windows 0.9.8')
-        self.assertIn('版本 Windows 0.9.8', report)
+        report = build_report(Pet(), 'Windows 0.9.9')
+        self.assertIn('版本 Windows 0.9.9', report)
         self.assertIn('聊天服务 codex', report)
         self.assertIn('已检查：当前是最新版本', report)
         self.assertIn('不包含密钥、聊天内容、记忆本内容或 Skill 原文', report)

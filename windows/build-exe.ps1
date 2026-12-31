@@ -1,6 +1,6 @@
 param(
     [switch]$SkipInstaller,
-    [string]$Version = '0.9.8',
+    [string]$Version = '0.9.9',
     [string]$SigningCertificate = ''
 )
 

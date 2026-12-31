@@ -29,12 +29,15 @@ def verify(directory, version):
     lines = (root / 'checksums.txt').read_text(encoding='ascii').splitlines()
     actual = {}
     for line in lines:
-        if not line.strip():
+        fields = line.strip().split()
+        if not fields:
             continue
-        checksum, name = line.split(None, 1)
-        actual[name] = checksum
+        if len(fields) != 2:
+            raise ValueError('checksums.txt contains an invalid line')
+        checksum, name = fields
+        actual[name] = checksum.lower()
     if actual != expected:
-        raise ValueError('checksums.txt does not match the release files')
+        raise ValueError(f'checksums.txt does not match the release files: {actual} != {expected}')
     return expected
 
 
